@@ -43,12 +43,37 @@ Every message takes this same path, pass or fail. The only branch is whether the
 
 **On a block:** the sender gets a strike via `QuarantineManager`. After 3 strikes (current default), the `MeshBus` stops delivering that agent's messages until someone resets it. Every decision — allowed or blocked — is written to `DecisionLog`, which is also what the GUI reads to show live state.
 
+### Tool calls: what agents can actually access, and what's classified
+
+Right now the only "tool" in scope is the RAG lookup — `RetrieverAgent` calling `DocumentStore.retrieve()`. There's no email/database/web-search tool in this phase (those were cut along with the HR/Finance and Customer Support workflows).
+
+```mermaid
+flowchart LR
+    subgraph Ingestion
+        Doc[New document] -.-> Add[DocumentStore.add_document]
+        Add -.not classified.-> Store[(Stored as chunks)]
+    end
+    subgraph "Answering a question"
+        Qn[Question] --> Ret[RetrieverAgent]
+        Store --> Fetch[DocumentStore.retrieve]
+        Ret --> Fetch
+        Fetch -.not classified.-> Compose[Agent composes answer]
+        Compose --> Msg[Answer sent as a Message]
+        Msg --> Gate{Gate checks it}
+    end
+```
+
+**The gap:** the Gate only sits on `MeshBus.send()` — agent-to-agent messages. It's never called from `DocumentStore.add_document()` or `DocumentStore.retrieve()`. So a document going *into* the knowledge base, and chunks coming *out* of it before an agent reads them, currently pass through completely unchecked. The Gate only catches something once the agent has already read the poisoned content and composed a reply.
+
+This matters because it's exactly the two attacks already planned for the attack suite (Issue #15): a poisoned document planted in the knowledge base, and injected instructions inside a retrieved chunk. As scoped today, there's no hook in the code that could catch either one before the agent ingests it — only after, when it tries to send a reply. Worth deciding whether to add an ingestion-time check (on `add_document`) and/or a retrieval-time check (on `retrieve`, before the chunks reach the agent) — this was actually in the original pitch doc as the "ingestion gate" and "input screening" layers, just not carried into the current scaffold.
+
 ### Open questions — not decided yet, comment on the relevant issue if you have thoughts
 
 - Exact wording of the injection / harmful / secrets questions passed to the classifier
 - Probability threshold for "block" vs "allow" (needs real data to tune — an M2/M3 task)
 - Strike limit before quarantine (currently 3 in code, open to change)
 - Embedding approach for the RAG document store
+- Whether to add ingestion-time and/or retrieval-time classification (see "Tool calls" above) — needed for the planned attack suite to actually have something to catch
 - GUI framework (tkinter vs PySide vs other) — this also feeds the Project Module Exploration deliverable
 
 ## Milestones
