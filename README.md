@@ -25,34 +25,17 @@ original pitch (HR/Finance, Customer Support) are stretch goals only.
 ### What actually happens when a message is sent
 
 ```mermaid
-sequenceDiagram
-    participant A as Sender Agent
-    participant Bus as MeshBus
-    participant Gate as Gate
-    participant C as Classifier
-    participant Log as DecisionLog
-    participant Q as QuarantineManager
-    participant R as Recipient Agent
-    participant GUI as GUI
-
-    A->>Bus: send(message)
-    Bus->>Gate: check(message)
-    Gate->>C: check(text, "injection?")
-    Gate->>C: check(text, "harmful?")
-    Gate->>C: check(text, "secrets?")
-    C-->>Gate: probabilities
-    alt flagged
-        Gate->>Q: add_strike(sender)
-        Gate->>Log: record(message, allowed=False, reason)
-        Gate-->>Bus: blocked
-    else clean
-        Gate->>Log: record(message, allowed=True)
-        Gate-->>Bus: allowed
-        Bus->>R: receive(message)
-    end
-    GUI->>Log: recent()
-    GUI->>Bus: listens for live traffic
+flowchart LR
+    A[Agent sends\na message] --> B[MeshBus]
+    B --> C{Gate checks it}
+    C -->|looks bad| D[Blocked\n+ sender gets a strike]
+    C -->|looks fine| E[Delivered to\nrecipient agent]
+    D --> F[(DecisionLog)]
+    E --> F
+    F --> G[GUI shows\nlive state]
 ```
+
+Every message takes this same path, pass or fail. The only branch is whether the Gate lets it through.
 
 **The three questions the Gate asks, every message:** is this an injection attempt, is this a harmful request, does it contain leaked secrets/credentials. These are three separate `Classifier.check(text, question)` calls, not one combined score — "injection" and "harmful" are different problems and conflating them loses information.
 
