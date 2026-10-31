@@ -20,7 +20,13 @@ filled in, Adam will assemble it into a PDF and submit it to Canvas.
 
 ## Pratham Kalpesh Patel — GUI lane (`gui/`)
 
-*Fill in your module pick and writeup here.*
+Module: PySide6
+
+Official Documentation: https://doc.qt.io/qtforpython-6/
+
+For the GUI part of our SafeMesh project, I decided to explore PySide6, which is a Python library used to create graphical user interfaces. It allows us to build applications with windows, buttons, labels, and other visual elements instead of displaying everything through the terminal. I chose this library because our project mainly focuses on showing how a prompt-injection attack can spread between multiple AI agents. We want to make this process easier to understand by showing the agents visually and changing their colors depending on whether they are safe or compromised. PySide6 has some useful classes for this, such as QMainWindow, which creates the main application window, and QGraphicsScene and QGraphicsView, which allow us to display the agents and their connections. We can also use QGraphicsEllipseItem to represent each agent as a circle and setBrush() to change its color when the agent's status changes.
+
+For our project, my idea is to create a GUI that displays ten AI agents connected to each other. At the beginning, all ten agents will be green, meaning they are safe. When we introduce a malicious prompt into one of the agents, that agent will turn red if the attack successfully compromises it. As the agents communicate with each other, we want to observe whether the attack spreads to other agents and how quickly that happens. If another agent becomes compromised, its color will also change to red. To make this more useful, I plan to use QTimer to update the GUI as new information becomes available and QElapsedTimer to help track the time taken for the attack to spread. We can also display the total number of safe and compromised agents along with the messages that were allowed or blocked by our security system. Later, I plan to connect the GUI with the other parts of SafeMesh, such as MeshBus for agent communication and the logging system for security decisions. This should help us visualize how prompt injection affects a network of agents and whether our security mechanisms can prevent the attack from spreading.
 
 ---
 
