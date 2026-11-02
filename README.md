@@ -13,8 +13,8 @@ original pitch (HR/Finance, Customer Support) are stretch goals only.
 | Lane | Owner | Folders |
 |---|---|---|
 | Mesh + Agents + RAG | Adam | `mesh/`, `agents/`, `retrieval/` |
-| Guardrails + Red Team | Security lane | `classifiers/`, `guardrails/`, `redteam/` |
-| GUI + Data/Logging | GUI lane | `gui/`, `storage/` |
+| Guardrails + Red Team | Security lane (Anvesh) | `classifiers/`, `guardrails/`, `redteam/` |
+| GUI + Data/Logging | GUI lane (Pratham) | `gui/`, `storage/` |
 
 ## How the lanes connect
 
