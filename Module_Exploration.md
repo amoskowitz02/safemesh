@@ -32,7 +32,46 @@ For our project, my idea is to create a GUI that displays ten AI agents connecte
 
 ## Anvesh Kanth Muddasi — Guardrails + Red Team lane (`classifiers/`, `guardrails/`, `redteam/`)
 
-*Fill in your module pick and writeup here.*
+**Module: typesafe-sdk (Jev)** ([https://docs.typesafe.ai/introduction](https://docs.typesafe.ai/introduction))
+
+The typesafe-sdk is the official Python library for calling Jev, a model
+from TypeSafe AI that is built to make decisions rather than write text. A
+normal language model returns a paragraph that a program then has to parse,
+while Jev takes a piece of text, which the docs call the state, along with a
+set of typed questions about it, and sends back a structured answer for each
+question with probabilities attached. It supports three question types:
+`Noul` for yes/no questions, which returns the probability that the answer is
+yes as a number between 0 and 1, `Choice` for picking one option out of a
+list, and `Score` for rating something on an ordered scale. Everything goes
+through a `TypeSafeClient` object and its `system_one()` method, which takes
+the state and a dictionary of named questions and answers all of them in a
+single request, and the client reads its API key from the `TYPESAFE_API_KEY`
+environment variable. It is installed with `pip install typesafe-sdk` and
+imported as `typesafe_sdk`.
+
+For SafeMesh, Jev is the classifier behind the Gate, which is the checkpoint
+every message passes through before it is delivered. The `Classifier`
+interface in `classifiers/base.py` defines `check(text, question)` as
+returning a probability between 0 and 1, which is exactly what a `Noul`
+answer gives back, so `JevClassifier.check()` will pass the message text to
+`client.system_one()` as the state, ask the question as a `Noul`, and return
+the value from `response.answers`. `Gate.check()` in `guardrails/gate.py`
+asks three separate questions about every message: whether it is a prompt
+injection attempt, whether it is a harmful request, and whether it contains
+leaked secrets or credentials. Because `system_one()` can answer several
+named questions in one call, the Gate can get all three probabilities in a
+single request while still keeping them as three separate scores, since
+injection and harmful content are different problems. Each probability is
+compared against a threshold, and if any of them is too high the message is
+blocked and `QuarantineManager.add_strike()` in `guardrails/quarantine.py`
+gives the sender a strike, cutting the agent off after three. The same scores
+also drive the red team side, since the `AttackSuite` in `redteam/attacks.py`
+sends planted attacks, such as a poisoned document or instructions hidden in
+a retrieved chunk, through the mesh and uses Jev's decisions to report which
+attacks were caught. Because the Gate is written against the `Classifier`
+interface and not against Jev directly, the keyword-based `RuleClassifier`
+can stand in during early testing when no API key is available, and Jev can
+be swapped in later without changing any Gate or agent code.
 
 ---
 
