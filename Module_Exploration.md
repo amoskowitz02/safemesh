@@ -20,9 +20,7 @@ filled in, Adam will assemble it into a PDF and submit it to Canvas.
 
 ## Pratham Kalpesh Patel — GUI lane (`gui/`)
 
-Module: PySide6
-
-Official Documentation: https://doc.qt.io/qtforpython-6/
+**Module: PySide6** ([https://doc.qt.io/qtforpython-6/](https://doc.qt.io/qtforpython-6/))
 
 For the GUI part of our SafeMesh project, I decided to explore PySide6, which is a Python library used to create graphical user interfaces. It allows us to build applications with windows, buttons, labels, and other visual elements instead of displaying everything through the terminal. I chose this library because our project mainly focuses on showing how a prompt-injection attack can spread between multiple AI agents. We want to make this process easier to understand by showing the agents visually and changing their colors depending on whether they are safe or compromised. PySide6 has some useful classes for this, such as QMainWindow, which creates the main application window, and QGraphicsScene and QGraphicsView, which allow us to display the agents and their connections. We can also use QGraphicsEllipseItem to represent each agent as a circle and setBrush() to change its color when the agent's status changes.
 
