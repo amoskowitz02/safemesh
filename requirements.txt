@@ -1,1 +1,2 @@
 # Add what you actually import as you build. Don't pre-install things nobody's using yet.
+typesafe-sdk>=0.7.5   # Jev classifier (classifiers/base.py JevClassifier); optional - RuleClassifier works without it
