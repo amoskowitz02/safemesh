@@ -68,4 +68,5 @@ python -m unittest discover tests   # tests
 python -m redteam                   # attack suite, security ON
 python -m redteam --off             # same attacks, security OFF
 python -m guardrails.tune           # threshold sweep (#21), meaningful with Jev
+python -m redteam.live_demo         # live web demo at http://localhost:8765
 ```
