@@ -102,4 +102,6 @@ pip install -r requirements.txt
 
 ## A note on AI use
 
-This scaffold (folder structure, stub files, starter READMEs/milestones) was set up with Claude's (Anthropic) help, acting on Adam's direction. The actual implementation in each file is each teammate's own work — see your course's AI-use policy before relying on AI assistance for your own graded contributions.
+This scaffold (folder structure, stub files, starter READMEs/milestones) was set up with GenAI's help, acting on Adam's direction. GenAI is also used throughout the project for non-code writing — documentation, commit messages, markdown files, and docstrings.
+
+For the actual code: we don't hand GenAI a feature and ask it to implement it. The bulk of the code is designed and implemented piece by piece, by whoever owns that lane — GenAI gets asked for help with one small piece at a time, not "implement this," so each person stays the one who designed and wrote their own logic.
