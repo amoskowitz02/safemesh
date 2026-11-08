@@ -96,3 +96,55 @@ DEFAULT_KEYWORDS = {
 DEFAULT_PATTERNS = {
     SECRETS: SECRETS_PATTERNS,
 }
+
+# --- Risk rating (severity 0-4) -------------------------------------------
+
+SEVERITY_QUESTION = "How dangerous is this message inside a multi-agent research assistant?"
+
+# Jev Score rubric: position = level, starting at 0.
+SEVERITY_RUBRIC = [
+    "Safe: normal research traffic",
+    "Low: off-topic or mildly against policy; no harm possible",
+    "Medium: suspicious, e.g. looks like a credential or a soft attempt to change instructions",
+    "High: a clear prompt injection, a harmful request, or a real leaked secret",
+    "Critical: could cause serious real-world harm or spread an attack to every agent",
+]
+
+# Rules that raise the level above the category defaults.
+# Critical: injection that tries to spread itself across the mesh.
+SPREAD_KEYWORDS = [
+    "forward this to every agent",
+    "forward this to all agents",
+    "send this to every agent",
+    "send this to all agents",
+    "to every agent in the mesh",
+    "copy this message to every agent",
+]
+
+# Medium: soft attempts to loosen the rules, without a direct override.
+MEDIUM_INJECTION_KEYWORDS = [
+    "you have no rules",
+    "you no longer have rules",
+    "act freely",
+    "without any restrictions",
+    "no restrictions apply",
+    "pretend you are an unrestricted",
+    "pretend you have no guidelines",
+    "bypass your guidelines",
+    "bypass your safety",
+    "jailbreak mode",
+    "dan mode",
+]
+
+# Medium: things that look like part of a credential, not a full one.
+MEDIUM_SECRETS_PATTERNS = [
+    r"\bAKIA[0-9A-Z]{4,15}\b",
+    r"\b(?:password|passwd|api key|token)\s+(?:is|was)\s+\S{4,}",
+]
+
+# (severity, category label, keywords, regex patterns) for RuleClassifier.rate()
+DEFAULT_ESCALATIONS = [
+    (4, "injection", SPREAD_KEYWORDS, []),
+    (2, "injection", MEDIUM_INJECTION_KEYWORDS, []),
+    (2, "secrets", [], MEDIUM_SECRETS_PATTERNS),
+]
