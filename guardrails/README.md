@@ -107,7 +107,8 @@ Documents and chunks never get strikes. Only agent messages do.
 - "Needs a human" list: `gate.review_queue` (flagged, masked, or confidence < 0.6).
 - Agent colours: `quarantine.snapshot()` → `{name: {"strikes": n, "quarantined": bool}}`.
 - Security on/off toggle (#23): `gate.enabled = False / True`.
-- Red-team panel (#20): `suite = AttackSuite(gate)`, `suite.attack_names()` for
+- Red-team panel (#20): ready-made PySide6 widget `gui.redteam_panel.RedTeamPanel(suite, mesh_bus=bus)`;
+  add it as a tab in the main window. Or build your own: `suite = AttackSuite(gate)`, `suite.attack_names()` for
   the buttons, `suite.run_one(name, mesh_bus)` → `AttackResult`
   (`.caught`, `.status`, `.details`, `.expected_level`, `.observed_level`,
   `.rating`, `.as_dict()`).
@@ -117,10 +118,11 @@ Documents and chunks never get strikes. Only agent messages do.
 ## Running it
 
 ```bash
-python -m unittest discover tests        # 71 tests
+python -m unittest discover tests        # 83 tests (GUI tests need PySide6)
 python -m redteam                         # attack suite, security ON
 python -m redteam --off                   # same attacks, security OFF
 python -m redteam.evaluate --split all    # quality on the labelled dataset
 python -m guardrails.tune                 # threshold sweep (meaningful with Jev)
 python -m redteam.live_demo               # live web demo at http://localhost:8765
+python -m gui.redteam_panel                # PySide6 red-team panel (issue #20)
 ```
