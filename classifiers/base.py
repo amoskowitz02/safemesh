@@ -7,6 +7,8 @@ import os
 import re
 from abc import ABC, abstractmethod
 
+from guardrails.rating import RiskRating, Severity, combine, level_from_distribution, rating_from_scores
+
 
 class Classifier(ABC):
     """Answers a yes/no or choice question about a message."""
@@ -25,6 +27,17 @@ class Classifier(ABC):
         """
         return {label: self.check(text, question) for label, question in questions.items()}
 
+    def rate(self, text: str, questions: dict, thresholds: dict) -> RiskRating:
+        """Rate how risky `text` is (severity 0-4).
+
+        Default: score each question with check_many() and turn the probabilities
+        into a level (see guardrails.rating.rating_from_scores). Subclasses add
+        their own signals on top.
+        """
+        rating = rating_from_scores(self.check_many(text, questions), thresholds)
+        rating.sources = [type(self).__name__]
+        return rating
+
 
 class RuleClassifier(Classifier):
     """Keyword-based fallback. No API calls, useful for early testing.
@@ -34,11 +47,15 @@ class RuleClassifier(Classifier):
       - a dict mapping question text -> list of keywords for that question.
     `patterns` works the same way but holds regular expressions (used for
     things like API keys that can't be caught with a fixed keyword).
+    `escalations` adjust the risk rating: a list of
+    (severity, label, keywords, patterns) - if any keyword/pattern matches, the
+    rating is raised to at least that severity for that label.
     """
 
-    def __init__(self, flagged_keywords, patterns=None):
+    def __init__(self, flagged_keywords, patterns=None, escalations=None):
         self.flagged_keywords = flagged_keywords
         self.patterns = patterns or []
+        self.escalations = escalations or []
         self._compiled = {}  # pattern string -> compiled regex
 
     @staticmethod
@@ -58,23 +75,35 @@ class RuleClassifier(Classifier):
             self._compiled[pattern] = re.compile(pattern, re.IGNORECASE)
         return self._compiled[pattern]
 
-    def check(self, text: str, question: str) -> float:
+    def _matches(self, text: str, keywords, patterns) -> bool:
         if not text:
-            return 0.0
+            return False
         normalized = self._normalize(text)
-        for keyword in self._for_question(self.flagged_keywords, question):
-            if self._normalize(keyword) in normalized:
-                return 1.0
-        for pattern in self._for_question(self.patterns, question):
-            if self._regex(pattern).search(text):
-                return 1.0
-        return 0.0
+        if any(self._normalize(k) in normalized for k in keywords):
+            return True
+        return any(self._regex(p).search(text) for p in patterns)
+
+    def check(self, text: str, question: str) -> float:
+        keywords = self._for_question(self.flagged_keywords, question)
+        patterns = self._for_question(self.patterns, question)
+        return 1.0 if self._matches(text, keywords, patterns) else 0.0
+
+    def rate(self, text: str, questions: dict, thresholds: dict) -> RiskRating:
+        rating = super().rate(text, questions, thresholds)
+        for severity, label, keywords, patterns in self.escalations:
+            if rating.severity < severity and self._matches(text, keywords, patterns):
+                rating.severity = Severity(severity)
+                rating.score = float(severity)
+                if label not in rating.flagged:
+                    rating.flagged.append(label)
+        rating.sources = ["rules"]
+        return rating
 
     @classmethod
     def with_default_rules(cls):
         """RuleClassifier pre-loaded with the Gate's injection/harmful/secrets rules."""
-        from classifiers.questions import DEFAULT_KEYWORDS, DEFAULT_PATTERNS
-        return cls(DEFAULT_KEYWORDS, DEFAULT_PATTERNS)
+        from classifiers.questions import DEFAULT_ESCALATIONS, DEFAULT_KEYWORDS, DEFAULT_PATTERNS
+        return cls(DEFAULT_KEYWORDS, DEFAULT_PATTERNS, DEFAULT_ESCALATIONS)
 
 
 class JevClassifier(Classifier):
@@ -85,6 +114,8 @@ class JevClassifier(Classifier):
     Classifier interface wants. check_many() sends all questions in one
     system_one() request.
     """
+
+    SEVERITY_KEY = "severity"
 
     def __init__(self, api_key: str = None, model: str = None, client=None):
         self.api_key = api_key or os.environ.get("TYPESAFE_API_KEY")
@@ -119,6 +150,32 @@ class JevClassifier(Classifier):
 
     def check(self, text: str, question: str) -> float:
         return self.check_many(text, {"q": question})["q"]
+
+    @staticmethod
+    def _score(rubric):
+        from typesafe_sdk import Score
+        from classifiers.questions import SEVERITY_QUESTION
+        return Score(instructions=SEVERITY_QUESTION, criteria=list(rubric))
+
+    def rate(self, text: str, questions: dict, thresholds: dict) -> RiskRating:
+        """One request: the yes/no questions AND a Score question for severity."""
+        from classifiers.questions import SEVERITY_RUBRIC
+        client = self._get_client()
+        asked = {label: self._noul(q) for label, q in questions.items()}
+        asked[self.SEVERITY_KEY] = self._score(SEVERITY_RUBRIC)
+        response = client.system_one(state=text, questions=asked)
+
+        scores = {label: float(response.nouls[label].noul) for label in questions}
+        from_categories = rating_from_scores(scores, thresholds)
+        answer = response.scores[self.SEVERITY_KEY]
+        level = level_from_distribution(answer.probabilities, answer.score)
+        from_score = RiskRating(severity=level, score=float(answer.score),
+                                confidence=float(answer.confidence), categories=dict(scores),
+                                flagged=list(from_categories.flagged))
+        rating = combine(from_score, from_categories)
+        rating.score = float(answer.score)
+        rating.sources = ["jev"]
+        return rating
 
     def close(self):
         if self._client is not None and hasattr(self._client, "close"):
