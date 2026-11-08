@@ -205,8 +205,21 @@ class RedTeamTests(unittest.TestCase):
         self.assertTrue(all(r.caught for r in results), [r.as_dict() for r in results])
 
     def test_refuses_to_run_on_a_bus_that_never_delivers(self):
+        class DeadBus:
+            def register(self, agent):
+                pass
+
+            def send(self, message):
+                return False
         with self.assertRaises(RuntimeError):
-            AttackSuite(self.make_gate()).run_all(MeshBus())  # current stub
+            AttackSuite(self.make_gate()).run_all(DeadBus())
+
+    def test_through_the_real_meshbus(self):
+        gate = self.make_gate()
+        results = AttackSuite(gate).run_all(MeshBus(gate))
+        self.assertTrue(all(r.caught for r in results), [r.as_dict() for r in results])
+        off = self.make_gate(enabled=False)
+        self.assertFalse(any(r.caught for r in AttackSuite(off).run_all(MeshBus(off))))
 
     def test_run_one(self):
         result = AttackSuite(self.make_gate()).run_one("Poisoned document")
