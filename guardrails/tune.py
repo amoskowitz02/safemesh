@@ -11,7 +11,6 @@
 # (With the RuleClassifier every score is 0 or 1, so the threshold barely moves
 # anything - this is really for Jev's probabilities.)
 
-from guardrails.metrics import report
 from redteam.evaluate import build_gate, evaluate, load_dataset
 
 THRESHOLDS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]

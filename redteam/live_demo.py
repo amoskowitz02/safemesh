@@ -16,12 +16,13 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from classifiers.base import default_classifier
+from classifiers.base import RuleClassifier, default_classifier
 from guardrails.gate import Gate
 from guardrails.quarantine import QuarantineManager
 from mesh.bus import Message
 from redteam.attacks import AttackSuite
 from redteam.benign import BENIGN_MESSAGES
+from redteam.evaluate import evaluate, load_dataset
 
 HTML_PATH = Path(__file__).with_name("live_demo.html")
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -33,9 +34,14 @@ class DemoState:
     def __init__(self):
         self.lock = threading.Lock()
         self.classifier = default_classifier()
+        # rules as a second opinion when the primary is Jev (worse rating wins)
+        self.secondary = None if isinstance(self.classifier, RuleClassifier) else RuleClassifier.with_default_rules()
         self.quarantine = QuarantineManager(strike_limit=3)
-        self.gate = Gate(self.classifier, self.quarantine)
+        self.gate = self._new_gate(self.quarantine)
         self.suite = AttackSuite(self.gate)
+
+    def _new_gate(self, quarantine, **kw):
+        return Gate(self.classifier, quarantine, secondary_classifier=self.secondary, **kw)
 
     # ---- helpers ----
 
@@ -45,11 +51,13 @@ class DemoState:
             "sender": d.sender, "recipient": d.recipient, "content": d.content,
             "allowed": d.allowed, "reason": d.reason, "scores": d.scores,
             "flagged": d.flagged, "kind": d.kind, "time": d.timestamp.strftime("%H:%M:%S"),
+            "severity": d.severity, "severity_name": d.severity_name, "action": d.action,
+            "confidence": round(d.confidence, 2), "content_out": d.content_out,
         }
 
     def state(self):
         return {
-            "classifier": type(self.classifier).__name__,
+            "classifier": " + ".join(type(c).__name__ for c in (self.classifier, self.secondary) if c),
             "enabled": self.gate.enabled,
             "thresholds": self.gate.thresholds,
             "strike_limit": self.quarantine.strike_limit,
@@ -57,6 +65,7 @@ class DemoState:
             "stats": self.gate.stats(),
             "feed": [self.decision_dict(d) for d in list(self.gate.history)[-40:]][::-1],
             "attacks": self.suite.attack_names(),
+            "review": [self.decision_dict(d) for d in list(self.gate.review_queue)[-20:]][::-1],
         }
 
     # ---- actions ----
@@ -81,18 +90,17 @@ class DemoState:
         """Run the full suite with security ON and OFF on throwaway gates."""
         out = {}
         for label, enabled in (("on", True), ("off", False)):
-            gate = Gate(self.classifier, QuarantineManager(), enabled=enabled)
+            gate = self._new_gate(QuarantineManager(), enabled=enabled)
             results = AttackSuite(gate).run_all()
             out[label] = {"results": [r.as_dict() for r in results], "summary": AttackSuite.summary(results)}
         return out
 
     def benign(self, _body):
-        gate = Gate(self.classifier, QuarantineManager(), thresholds=self.gate.thresholds,
-                    enabled=self.gate.enabled)
+        gate = self._new_gate(QuarantineManager(), thresholds=self.gate.thresholds, enabled=self.gate.enabled)
         rows = []
         for text in BENIGN_MESSAGES:
             d = gate.evaluate(Message(sender="researcher", recipient="retriever", content=text))
-            rows.append({"content": text, "allowed": d.allowed, "reason": d.reason})
+            rows.append({"content": text, "allowed": d.allowed, "reason": d.reason, "severity_name": d.severity_name})
         return {"rows": rows, "blocked": sum(1 for r in rows if not r["allowed"]), "total": len(rows)}
 
     def toggle(self, body):
@@ -102,7 +110,15 @@ class DemoState:
     def reset(self, _body):
         self.quarantine.reset()
         self.gate.history.clear()
+        self.gate.review_queue.clear()
         return {"ok": True}
+
+    def evaluate(self, body):
+        """Score the Gate on the labelled dataset (no strikes, no logging)."""
+        gate = self._new_gate(QuarantineManager(), thresholds=self.gate.thresholds)
+        result = evaluate(gate, load_dataset(split=body.get("split") or "all"))
+        result["misses"] = [r for r in result.pop("rows") if r["observed_level"] < r["expected_level"]]
+        return result
 
     def tests(self, _body):
         suite = unittest.defaultTestLoader.discover(str(REPO_ROOT / "tests"), top_level_dir=str(REPO_ROOT))
@@ -122,7 +138,7 @@ STATE = None
 POST_ROUTES = {
     "/api/send": "send", "/api/document": "document", "/api/attack": "attack",
     "/api/compare": "compare", "/api/benign": "benign", "/api/toggle": "toggle",
-    "/api/reset": "reset", "/api/tests": "tests",
+    "/api/reset": "reset", "/api/tests": "tests", "/api/evaluate": "evaluate",
 }
 
 
