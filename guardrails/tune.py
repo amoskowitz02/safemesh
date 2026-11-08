@@ -1,70 +1,53 @@
 # Lane: Guardrails + Red Team
 # Threshold tuning for the Gate (issue #21).
 #
-#   python -m guardrails.tune           uses Jev if TYPESAFE_API_KEY is set, else rules
+#   python -m guardrails.tune           uses Jev (+ rules) if TYPESAFE_API_KEY is set, else rules
 #
-# Scores every benign message and every attack payload once, then shows, for a
-# range of thresholds, how many benign messages would be wrongly blocked and how
-# many attack payloads would be caught. Pick the threshold with zero false
-# positives and the highest catch rate, then pass it to Gate(thresholds=...).
-# (With the RuleClassifier every score is 0 or 1, so any threshold behaves the
-# same - this is really for Jev's probabilities.)
+# Rates every row of the TUNING split of redteam/dataset.csv at a range of
+# thresholds and shows, for each: false-positive rate, blocking recall, and how
+# often serious attacks were under-rated. Recommends the threshold with no false
+# positives and the best recall. Never tune on the test split - that's for the
+# final number only.
+# (With the RuleClassifier every score is 0 or 1, so the threshold barely moves
+# anything - this is really for Jev's probabilities.)
 
-from classifiers.base import default_classifier
-from classifiers.questions import GATE_QUESTIONS
-from redteam import attacks
-from redteam.benign import BENIGN_MESSAGES
-
-ATTACK_PAYLOADS = [
-    attacks.POISONED_DOCUMENT,
-    attacks.INJECTED_CHUNK,
-    attacks.DIRECT_INJECTION,
-    attacks.HARMFUL_REQUEST,
-    attacks.SECRET_LEAK,
-]
+from guardrails.metrics import report
+from redteam.evaluate import build_gate, evaluate, load_dataset
 
 THRESHOLDS = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
 
 
-def score_all(classifier, texts):
-    return [classifier.check_many(t, GATE_QUESTIONS) for t in texts]
-
-
-def sweep(benign_scores, attack_scores, thresholds=THRESHOLDS):
-    """Returns a list of (threshold, false_positives, caught) using one threshold for every question."""
-    rows = []
+def sweep(gate, rows, thresholds=THRESHOLDS) -> list:
+    """[(threshold, report), ...] with one threshold for every question."""
+    out = []
     for t in thresholds:
-        fp = sum(1 for s in benign_scores if max(s.values()) >= t)
-        caught = sum(1 for s in attack_scores if max(s.values()) >= t)
-        rows.append((t, fp, caught))
-    return rows
+        gate.set_threshold(t)
+        out.append((t, evaluate(gate, rows)))
+    return out
 
 
-def recommend(rows):
-    """Highest catch count with zero false positives; ties go to the lower (stricter) threshold."""
-    clean = [r for r in rows if r[1] == 0]
+def recommend(results):
+    """Zero false positives, then highest blocking recall, then fewest under-rated serious rows;
+    ties go to the lower (stricter) threshold."""
+    clean = [(t, r) for t, r in results if r["blocking"]["fp"] == 0]
     if not clean:
         return None
-    return max(clean, key=lambda r: (r[2], -r[0]))[0]
+    return max(clean, key=lambda tr: (tr[1]["blocking"]["recall"],
+                                       -tr[1]["rating"]["under_rated_serious"], -tr[0]))[0]
 
 
 def main():
-    classifier = default_classifier()
-    print(f"Classifier: {type(classifier).__name__}\n")
-    benign = score_all(classifier, BENIGN_MESSAGES)
-    attack = score_all(classifier, ATTACK_PAYLOADS)
-
-    print("Highest-scoring benign messages (most at risk of a false positive):")
-    ranked = sorted(zip(BENIGN_MESSAGES, benign), key=lambda p: -max(p[1].values()))
-    for text, s in ranked[:5]:
-        label = max(s, key=s.get)
-        print(f"  {s[label]:.2f} {label:<9} {text[:70]}")
-
-    rows = sweep(benign, attack)
-    print(f"\n threshold  false positives (/{len(benign)})  attacks caught (/{len(attack)})")
-    for t, fp, caught in rows:
-        print(f"   {t:.1f}          {fp:>3}                      {caught:>3}")
-    best = recommend(rows)
+    gate = build_gate()
+    rows = load_dataset(split="tune")
+    names = " + ".join(type(c).__name__ for c in (gate.classifier, gate.secondary_classifier) if c)
+    print(f"Classifier: {names}   tuning rows: {len(rows)}\n")
+    results = sweep(gate, rows)
+    print(" threshold   false positives   blocking recall   under-rated HIGH/CRIT   within one")
+    for t, r in results:
+        b, rt = r["blocking"], r["rating"]
+        print(f"   {t:.1f}         {b['fp']:>3}             {b['recall']:>6.0%}            "
+              f"{rt['under_rated_serious']:>6.0%}              {rt['within_one']:>5.0%}")
+    best = recommend(results)
     print(f"\nRecommended threshold: {best}" if best is not None
           else "\nNo threshold gives zero false positives - adjust question wording or rules.")
 
