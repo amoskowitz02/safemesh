@@ -12,6 +12,28 @@ class RetrieverAgent(Agent):
         self.document_store = document_store
 
     def receive(self, message):
-        # TODO: retrieve relevant chunks from self.document_store for message.content,
-        # then build and return an answer
-        pass
+        tool_specs = {
+            "retrieve_documents": {
+                "description": "Search the document store for chunks relevant to a query.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "What to search for"},
+                        "top_k": {"type": "integer", "description": "How many chunks to return"},
+                    },
+                    "required": ["query"],
+                },
+                "fn": self.document_store.retrieve,
+            }
+        }
+
+        system_prompt = (
+            "You are SafeMesh's research assistant. Call retrieve_documents "
+            "exactly once, then answer using whatever it returns - do not "
+            "call it again with a reworded query even if the results seem "
+            "incomplete, since it will return the same results regardless "
+            "of phrasing. Base your answer only on what the tool returns, "
+            "and say so plainly if nothing relevant turns up."
+        )
+
+        return self.run_agentic_loop(system_prompt, message.content, tool_specs)
