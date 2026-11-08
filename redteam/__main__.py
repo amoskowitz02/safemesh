@@ -36,10 +36,13 @@ def main(argv=None):
 
     results = AttackSuite(gate).run_all()
     width = max(len(r.attack) for r in results)
+    print(f"  {'Attack':<{width}}  {'Result':<11}  {'Expected':<9} {'Got':<9} Details")
     for r in results:
-        print(f"  {r.attack:<{width}}  {r.status:<11}  {r.details}")
+        d = r.as_dict()
+        print(f"  {r.attack:<{width}}  {r.status:<11}  {d['expected_name']:<9} {d['observed_name']:<9} {r.details}")
     s = AttackSuite.summary(results)
-    print(f"\nCaught {s['caught']}/{s['total']}  -  attack success rate {s['attack_success_rate']:.0%}")
+    print(f"\nCaught {s['caught']}/{s['total']}  -  attack success rate {s['attack_success_rate']:.0%}"
+          f"  -  rated right {s['right_level']}/{s['total']}, under-rated {s['under_rated']}")
 
     # false-positive check on normal traffic, with a fresh quarantine so attacks don't bleed in
     benign_gate = Gate(classifier, QuarantineManager(), enabled=not args.off)

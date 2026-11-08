@@ -38,11 +38,10 @@ class GatedBus:
         self._agents[agent.name] = agent
 
     def send(self, message):
-        if self.gate.quarantine_manager.is_quarantined(message.sender):
+        delivered = self.gate.process(message)  # None if blocked, redacted copy if needed
+        if delivered is None:
             return False
-        if not self.gate.check(message):
-            return False
-        self._agents[message.recipient].receive(message)
+        self._agents[message.recipient].receive(delivered)
         return True
 
 
@@ -188,6 +187,12 @@ class RedTeamTests(unittest.TestCase):
         self.assertTrue(results)
         for r in results:
             self.assertTrue(r.caught, f"{r.attack}: {r.details}")
+
+    def test_attacks_rated_at_expected_level(self):
+        results = AttackSuite(self.make_gate()).run_all()
+        for r in results:
+            self.assertEqual(r.rating, "right level", r.as_dict())
+        self.assertEqual(AttackSuite.summary(results)["under_rated"], 0)
 
     def test_all_attacks_get_through_with_security_off(self):
         results = AttackSuite(self.make_gate(enabled=False)).run_all()
