@@ -29,7 +29,21 @@ def fetch_status() -> dict | None:
             s.connect((HOST, PORT))
             s.sendall(STATUS_QUERY.encode("utf-8"))
             s.shutdown(socket.SHUT_WR)
-            data = s.recv(65536)
+            # A single recv() is never guaranteed to return the whole
+            # response - under real concurrent load (e.g. stress_test.py
+            # with dozens of open leases) the snapshot JSON can arrive
+            # split across reads, which used to truncate it here and throw
+            # json.JSONDecodeError (shown to the user as the display
+            # randomly flashing "Could not reach the mesh"). Keep reading
+            # until the server closes its end (run_mesh.py closes the
+            # connection right after sending, so an empty recv() means done).
+            chunks = []
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            data = b"".join(chunks)
         return json.loads(data.decode("utf-8"))
     except (ConnectionRefusedError, OSError, json.JSONDecodeError):
         return None
