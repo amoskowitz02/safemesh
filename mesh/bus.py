@@ -1,5 +1,6 @@
 # Lane: Mesh + Agents + RAG (Adam)
-# Message passing between agents. Other lanes import from here, don't edit it.
+# Message passing between agents. Other lanes import from here.
+# (send() calls the Gate - wired in by the Security lane for issues #5 and #14.)
 
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -26,28 +27,45 @@ class Message:
 class MeshBus:
     """Routes messages between registered agents."""
 
-    def __init__(self, coordinator=None, gate=None):
+    def __init__(self, gate=None, coordinator=None):
+        # gate comes first: the guardrails/red-team lane constructs this
+        # positionally everywhere (MeshBus(gate), including real app code in
+        # gui/redteam_panel.py, not just tests) - keep that call site working.
+        # Adam's own run_mesh.py already passes coordinator by keyword, so
+        # this order doesn't affect it.
         self._agents = {}  # agent name -> Agent instance
         self._coordinator = coordinator
-        self.gate = gate  # optional; None bypasses the Gate check entirely
+        # Security lane (issues #5, #14): every message goes through the Gate first.
+        # None = no checks (only for tests/demos of an unprotected mesh).
+        self.gate = gate
 
     def register(self, agent):
         """Register a directly-addressed agent (looked up by name), as opposed to a leased identity."""
         self._agents[agent.name] = agent
 
-    def send(self, message: Message):
+    def send(self, message: Message) -> bool:
+        """Deliver `message` to its recipient. Returns True if it was delivered.
+
+        The Gate refuses quarantined senders, rate-limited senders and risky content
+        (and logs every decision). When it masks a leaked secret, the redacted copy
+        is what gets delivered - so this calls gate.process() (not gate.check()),
+        since process() is what actually hands back the redacted message.
         """
-        Gate-check the message (if a Gate is attached - bypassed when None,
-        so this never depends on the guardrails lane's still-stubbed
-        Gate.check()), then hand off to the coordinator if one's attached,
-        or deliver straight to a registered agent as the simplest fallback.
-        """
-        if self.gate is not None and not self.gate.check(message):
-            return False
+        if self.gate is not None:
+            message = self.gate.process(message)  # None = blocked
+            if message is None:
+                return False
 
         if self._coordinator is not None:
             self._coordinator.route(message)
         else:
-            self._agents[message.recipient].deliver(message)
+            recipient = self._agents.get(message.recipient)
+            if recipient is None:
+                return False
+            # deliver(), not receive(): the thread-safe entry point every
+            # other delivery path in the mesh uses (see mesh/coordinator.py's
+            # own route()) - receive() is the per-agent handler only called
+            # from an agent's own dispatch thread.
+            recipient.deliver(message)
 
         return True
