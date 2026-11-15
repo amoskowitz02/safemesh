@@ -10,7 +10,7 @@
 import socket
 import sys
 
-from agents.demo_prompts import MESH_PROMPTS, RETRIEVER_PROMPTS, SLOW_WORKER_PROMPTS
+from agents.demo_prompts import MESH_PROMPTS, RETRIEVER_PROMPTS, SLOW_WORKER_PROMPTS, STATUS_PROMPTS
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -20,7 +20,8 @@ PORT = 8765
 # changes needed, matching run_mesh.py's AGENT_TYPES generalization.
 SECTIONS = [
     ("retriever", "straight to the retriever agent", RETRIEVER_PROMPTS),
-    ("orchestrator", "to the orchestrator (decides direct answer / delegate / system check)", MESH_PROMPTS),
+    ("status", "straight to the status agent", STATUS_PROMPTS),
+    ("orchestrator", "to the orchestrator (decides direct answer / ask_retriever / ask_status)", MESH_PROMPTS),
     ("slow_worker", "straight to the slow worker agent (watch active -> idle -> cold)", SLOW_WORKER_PROMPTS),
 ]
 
@@ -59,7 +60,16 @@ def send(recipient: str, prompt: str) -> str:
         s.connect((HOST, PORT))
         s.sendall(wire_message.encode("utf-8"))
         s.shutdown(socket.SHUT_WR)
-        return s.recv(65536).decode("utf-8")
+        # A single recv() isn't guaranteed to get the whole response - same
+        # bug class already found and fixed in mesh_status.py. Read until
+        # the server closes its end instead.
+        chunks = []
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8")
 
 
 def main():

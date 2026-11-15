@@ -18,9 +18,7 @@ class Registry:
         self._cards = {}  # agent name -> AgentCard
 
     def publish(self, card: AgentCard):
-        # TODO: add the card to the registry
-        pass
+        self._cards[card.name] = card
 
     def find_by_capability(self, capability: str):
-        # TODO: return every AgentCard that lists this capability
-        pass
+        return [card for card in self._cards.values() if capability in card.capabilities]
