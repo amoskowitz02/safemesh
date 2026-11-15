@@ -6,7 +6,17 @@ From Anvesh (Guardrails + Red Team) for Adam (Mesh + Agents + RAG), after readin
 pointers" plus the two questions in the regroup notes that needed my sign-off.
 Nothing in the mesh lane's files is changed by this branch.
 
-## What I found
+## Update, Nov 15 (after PR #27)
+
+PR #27 fixed finding 1 and part of finding 4: `run_mesh.py` now builds one Gate and
+gives it to `MeshBus` and to `DocumentStore`, so the client's first message,
+document ingestion and chunk retrieval are all checked. Findings 2, 3, 5 and 6
+still hold on `main`: agent replies and `call_agent()` go through
+`coordinator.route()` without the Gate, sender names still change per request,
+and a blocked request still gets no reply. Other tool calls (`call_tool()`) are
+still unchecked.
+
+## What I found (as of commit 1577aa9)
 
 | # | Finding | Where | Effect |
 |---|---|---|---|
@@ -96,11 +106,6 @@ My recommendation:
 - **A quarantined identity gets no new leases.** Check
   `quarantine.is_quarantined(owner)` in `request_lease()`.
 - Quarantine never expires by itself; `quarantine.reset(name)` lifts it.
-
-## One clash to know about
-
-`run_mesh.py` and my browser demo (`python -m redteam.live_demo`) both default to
-port 8765. To run both at once, start mine with `--port 8770`.
 
 ## Things to try
 

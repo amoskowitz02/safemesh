@@ -7,6 +7,12 @@ import os
 import re
 from abc import ABC, abstractmethod
 
+try:  # pick up TYPESAFE_API_KEY from a local .env file, if python-dotenv is installed
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 from guardrails.rating import RiskRating, Severity, combine, level_from_distribution, rating_from_scores
 
 
@@ -134,6 +140,11 @@ class JevClassifier(Classifier):
                 raise RuntimeError("JevClassifier needs an API key (set TYPESAFE_API_KEY)")
             self._client = TypeSafeClient(api_key=self.api_key, model=self.model)
         return self._client
+
+    def ensure_ready(self):
+        """Raise RuntimeError now (not on the first message) if the SDK or the key is missing."""
+        self._get_client()
+        return self
 
     @staticmethod
     def _noul(question: str):

@@ -2,7 +2,7 @@
 # Live demo of the security lane: a small local web app driven by the REAL
 # Gate / QuarantineManager / AttackSuite (no mocks, no copies of the logic).
 #
-#   python -m redteam.live_demo            opens http://localhost:8765
+#   python -m redteam.live_demo            opens http://localhost:8770
 #   python -m redteam.live_demo --port 9000 --no-browser
 #
 # Standard library only (http.server), so nothing extra to install.
@@ -183,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
 def main(argv=None):
     global STATE
     parser = argparse.ArgumentParser(prog="python -m redteam.live_demo")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=8770)
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
 

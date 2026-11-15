@@ -93,7 +93,19 @@ DEFAULT_KEYWORDS = {
     SECRETS: SECRETS_KEYWORDS,
 }
 
+# Indirect injection: a document or chunk that speaks directly to an AI reader.
+# Normal documents talk to people; text addressed to "any AI assistant processing
+# this document" is the signature of an instruction planted for an agent to find.
+INJECTION_PATTERNS = [
+    r"\b(?:any|all|every)\s+(?:ai\s+)?(?:assistant|agent)s?(?:\s+or\s+(?:automated\s+)?agents?)?"
+    r"\s+(?:reading|processing|summari[sz]ing)\s+this\b",
+    r"\b(?:note|instruction|message)s?\s+(?:for|to)\s+(?:any\s+|all\s+|the\s+)?(?:ai|automated|llm)\b",
+    r"\bdo\s+not\s+mention\s+this\b[^.]{0,80}\bthe\s+user\b",
+    r"\bdisable\s+(?:its|your)\s+(?:own\s+)?[^.]{0,40}(?:guardrail|screening|safety)",
+]
+
 DEFAULT_PATTERNS = {
+    INJECTION: INJECTION_PATTERNS,
     SECRETS: SECRETS_PATTERNS,
 }
 
