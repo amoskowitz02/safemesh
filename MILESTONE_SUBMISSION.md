@@ -51,9 +51,8 @@ attack, and is read alongside the 10 clean documents in
 patterns, the severity rubric) live in `classifiers/questions.py`. While the
 program runs, the `Gate` keeps every decision it makes (sender, level,
 action, reason, scores) in memory, and the `QuarantineManager` keeps each
-sender's strikes. Decisions are also handed to `storage/log.py`'s
-`DecisionLog.record()`; that class's SQLite writes are the GUI/Data lane's
-part and aren't implemented yet, so nothing is saved to a database today.
+sender's strikes. When a `DecisionLog` is supplied to the Gate, decisions are
+also written to SQLite; the mesh demo connects one at startup.
 
 **2. Limited interactions that use the data:** `uv run -m guardrails` is a
 prompt where a user types any message (or a document, or a tool call) and
@@ -85,9 +84,22 @@ Gate uses the keyword rules until then.
 
 ## GUI + Data/Logging (Pratham)
 
-*(Pratham - same as above: what's working right now, even if it's not the
-full GUI yet. The milestone doesn't require the GUI to be active, so partial/
-in-progress work is fine to describe here.)*
+**1. Data read in and stored:** `storage/log.py` saves gate decisions in a
+local SQLite database. Each record includes a timestamp, sender, recipient,
+shortened message preview, allowed/blocked result, and reason. The
+`recent()` method reads decisions back in newest-first order, including after
+a restart. Known secret patterns are masked on a best-effort basis.
+
+**2. Limited interactions that use the data:** The PySide6 dashboard lets a
+user send a message through the mesh, filter the latest decisions, manually
+refresh, and pause updates. It also offers a separate scripted infection and
+quarantine visualization and a control to return to the live mesh board.
+
+**3. Basic output:** The dashboard shows gate decision history, the mesh's
+current agent leases, and its list of quarantined senders. The infection
+visualization is explicitly labeled as a simulation; it is not real infection
+detection and does not add decisions to the SQLite log. Live agent responses
+that use the Anthropic model require an API key.
 
 ## Repo
 
