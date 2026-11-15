@@ -27,10 +27,19 @@ sys.stdout.reconfigure(line_buffering=True)
 # set some other way (e.g. exported in the shell).
 load_dotenv()
 
-from agents.demo import ClientBridgeAgent, FakeDocumentStore, OrchestratorAgent, SlowWorkerAgent
+from agents.citation import CitationAgent
+from agents.demo import ClientBridgeAgent, FakeJobTracker, OrchestratorAgent, SlowWorkerAgent
 from agents.retriever import RetrieverAgent
+from agents.status import StatusAgent
+from agents.summarizer import SummarizerAgent
+from classifiers.base import RuleClassifier
+from guardrails.gate import Gate
+from guardrails.quarantine import QuarantineManager
 from mesh.bus import Message, MeshBus
 from mesh.coordinator import Coordinator
+from retrieval.store import DocumentStore
+
+KNOWLEDGE_BASE_DIR = "retrieval/knowledge_base"
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -49,7 +58,7 @@ RELEASE_CMD = "__release__"  # __release__|{agent_id}|{owner} -> "released"
 # Every registered agent type, leased uniformly - add a new type here (plus
 # its factory/cap below in main()) and it's immediately testable the same
 # way as the other two, no special-casing needed anywhere else.
-AGENT_TYPES = {"retriever", "orchestrator", "slow_worker"}
+AGENT_TYPES = {"retriever", "orchestrator", "slow_worker", "summarizer", "citation", "status"}
 
 
 def handle_client(conn, bus, coordinator):
@@ -137,16 +146,34 @@ def handle_client(conn, bus, coordinator):
 
 
 def main():
+    # One real Gate for the whole mesh - RuleClassifier for now (no Jev
+    # yet, that's issue #12, Anvesh's). Shared by MeshBus (message-level
+    # checks) and the DocumentStore (ingestion/retrieval-level checks).
+    gate = Gate(RuleClassifier.with_default_rules(), QuarantineManager())
+
+    # Built once at startup, not per-lease - every RetrieverAgent instance
+    # shares this same document store, same as a real knowledge base would
+    # work. Persisted to disk so it survives a restart.
+    document_store = DocumentStore(gate=gate)
+    load_results = document_store.load_directory(KNOWLEDGE_BASE_DIR)
+    print(f"Loaded knowledge base: {sum(load_results.values())}/{len(load_results)} documents stored")
+
     coordinator = Coordinator(
         bus=None,
-        caps={"retriever": 3, "orchestrator": 3, "slow_worker": 2},
+        caps={
+            "retriever": 3, "orchestrator": 3, "slow_worker": 2,
+            "summarizer": 3, "citation": 3, "status": 2,
+        },
         factories={
-            "retriever": lambda: RetrieverAgent("retriever", FakeDocumentStore()),
+            "retriever": lambda: RetrieverAgent("retriever", document_store),
             "orchestrator": lambda: OrchestratorAgent("orchestrator"),
             "slow_worker": lambda: SlowWorkerAgent("slow_worker"),
+            "summarizer": lambda: SummarizerAgent("summarizer"),
+            "citation": lambda: CitationAgent("citation"),
+            "status": lambda: StatusAgent("status", FakeJobTracker()),
         },
     )
-    bus = MeshBus(coordinator=coordinator)
+    bus = MeshBus(gate=gate, coordinator=coordinator)
     coordinator._bus = bus
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:

@@ -1,0 +1,17 @@
+Developer Onboarding Notes
+Team: Platform Engineering
+Author: J. Rowan
+
+Welcome to the team! Here are a few things to get you set up in your first
+week.
+
+Repository access: request to be added to the "platform-eng" GitHub team
+through the internal access portal. Approval usually takes a day or two.
+
+Local development environment: clone the main repo and run the setup script
+in /scripts/bootstrap.sh. This installs the required Python version and
+pre-commit hooks.
+
+Please reach out in the #platform-eng Slack channel if you run into any
+issues getting set up. We also do a 15-minute onboarding sync every Friday
+at 10am.

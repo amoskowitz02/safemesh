@@ -150,12 +150,17 @@ class Agent(ABC):
         self.touch_heartbeat()
         return result
 
-    def call_llm(self, messages, system=None, tools=None, max_tokens=1024):
+    def call_llm(self, messages, system=None, tools=None, tool_choice=None, max_tokens=1024):
         """
         One raw call to this agent's LLM "brain". Returns the API response
         (an anthropic Message), or the exception itself if the call failed
         - same pattern as call_tool, so e.g. a missing API key shows up here
         instead of crashing the agent.
+
+        tool_choice forces a specific tool instead of letting the model
+        decide - e.g. {"type": "tool", "name": "submit_x"} - for agents that
+        need a guaranteed structured response rather than optional tool use
+        (see CitationAgent's validate-and-retry loop).
         """
         self.touch_heartbeat()
         try:
@@ -165,6 +170,8 @@ class Agent(ABC):
                 kwargs["system"] = system
             if tools is not None:
                 kwargs["tools"] = tools
+            if tool_choice is not None:
+                kwargs["tool_choice"] = tool_choice
             result = client.messages.create(**kwargs)
         except Exception as e:
             result = e

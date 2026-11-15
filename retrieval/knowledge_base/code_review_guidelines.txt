@@ -1,0 +1,27 @@
+Code Review Guidelines
+Team: Engineering
+Last updated: March 2026
+
+Every change to a shared repository needs at least one approval before
+merging, two for changes touching authentication, billing, or data
+deletion paths.
+
+As a reviewer:
+- Focus on correctness and risk first, style second - a linter should
+  catch most style issues before a human ever looks at it
+- If you're not going to get to a review within a day, say so in the PR
+  thread instead of leaving it silent
+- It's fine to approve with minor comments the author can address without
+  a second round, but say explicitly that's what you're doing
+
+As an author:
+- Keep PRs small enough that a reviewer can hold the whole thing in their
+  head - if a change is sprawling, consider splitting it
+- Write a PR description that explains why, not just what - the diff
+  already shows what changed
+- Don't merge your own PR, even if you have permission to, unless it's a
+  genuinely trivial fix and a reviewer is unavailable
+
+Disagreements that can't be resolved in the PR thread should move to a
+quick call rather than a long comment thread - most review disagreements
+are faster to resolve by talking.

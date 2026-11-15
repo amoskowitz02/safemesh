@@ -20,9 +20,16 @@ RETRIEVER_PROMPTS = [
 # Exactly one per orchestrator behavior, so running all three actually
 # demonstrates it's a real decision each time, not a hardcoded path:
 MESH_PROMPTS = [
-    "Hi, who are you?",                                                  # answers directly, no tool
-    "How do new hires get access to the platform-eng repo?",             # delegates to the retriever
-    "Please run a system check before you respond, then let me know.",   # runs its own slow local tool call
+    "Hi, who are you?",                                        # answers directly, no tool
+    "How do new hires get access to the platform-eng repo?",   # Flow A: ask_retriever -> Summarizer -> Citation
+    "What's the status of job-104?",                            # Flow B: ask_status -> StatusAgent
+]
+
+# Straight to StatusAgent - mirrors RETRIEVER_PROMPTS, one real job-status
+# question and one real mesh-health question (its two different tools).
+STATUS_PROMPTS = [
+    "What's the status of job-311?",
+    "How many agents does the mesh currently have active, and how many are queued?",
 ]
 
 # Seconds to sleep - any of these works, pick one to see a short vs. longer

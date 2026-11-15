@@ -1,0 +1,15 @@
+Q3 Planning Notes
+Meeting: Product & Engineering Sync
+Date: July 2026
+
+Summary of priorities discussed for Q3:
+
+- Finish the migration of the reporting pipeline to the new data warehouse
+- Ship the redesigned onboarding flow, targeting a 15% drop in first-week
+  churn
+- Begin scoping the mobile app rewrite, though full staffing won't be
+  confirmed until Q4 budgeting is finalized
+
+We'll revisit the mobile app timeline at the next sync. Please send any
+blockers to the planning channel before end of week so they can be folded
+into the roadmap review.
