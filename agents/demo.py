@@ -32,6 +32,28 @@ class FakeDocumentStore:
         return self._fake_chunks[:top_k]
 
 
+class FakeJobTracker:
+    """
+    Stand-in for a "research job" status system - unlike FakeDocumentStore,
+    this one is a PERMANENT placeholder, not headed for a real swap later.
+    Nothing else in SafeMesh produces real async research jobs to track;
+    this exists purely so StatusAgent has a second, genuinely fake tool to
+    contrast against its real one (check_mesh_status). Same category as
+    SlowWorkerAgent: demo infrastructure, not a feature in progress.
+    """
+
+    def __init__(self):
+        self._fake_jobs = {
+            "job-104": "complete",
+            "job-205": "in progress",
+            "job-311": "queued",
+            "job-412": "complete",
+        }
+
+    def lookup(self, job_id: str) -> str:
+        return self._fake_jobs.get(job_id, "no job found with that id")
+
+
 def slow_lookup(seconds: int = 20):
     """Demo-only dummy tool: just sleeps, to simulate a slow backend call."""
     time.sleep(seconds)
@@ -72,18 +94,16 @@ class OrchestratorAgent(Agent):
 
     def receive(self, message):
         def ask_retriever(question: str):
-            # The retriever runs its own real multi-round tool-use loop
-            # (it can call retrieve_documents more than once per turn), so
-            # a short timeout here fires long before it's actually done -
-            # confirmed live: real runs took 15-25s+ across 2-3 tool calls.
-            return self.call_agent("retriever", question, timeout=45.0)
+            # Retriever is now a deterministic fetch -> summarize -> verify
+            # pipeline (3 internal hops), not its own agentic loop - give it
+            # enough room for all three real LLM calls to finish.
+            return self.call_agent("retriever", question, timeout=90.0)
 
-        def run_system_check(seconds: int = 15):
-            # A LOCAL slow tool call (not delegation) - demonstrates the
-            # orchestrator itself staying active through a long call_tool()
-            # before replying, same lifecycle as SlowWorkerAgent but driven
-            # by a real LLM decision instead of addressed directly.
-            return self.call_tool(slow_lookup, seconds)
+        def ask_status(question: str):
+            # Flow B: entirely separate from ask_retriever - StatusAgent
+            # handles both fake research-job status and real mesh health
+            # itself, picking between its own two tools.
+            return self.call_agent("status", question, timeout=30.0)
 
         tool_specs = {
             "ask_retriever": {
@@ -97,20 +117,20 @@ class OrchestratorAgent(Agent):
                 },
                 "fn": ask_retriever,
             },
-            "run_system_check": {
+            "ask_status": {
                 "description": (
-                    "Run a slow internal system diagnostic. Only use this if the "
-                    "user explicitly asks for a system check or diagnostic - never "
-                    "for an ordinary question."
+                    "Ask about the status of a previously-requested research job, or "
+                    "about the mesh/system's own live health (how many agents are "
+                    "running, queued, etc.) - not for ordinary content questions."
                 ),
                 "input_schema": {
                     "type": "object",
                     "properties": {
-                        "seconds": {"type": "integer", "description": "How long the check should take"},
+                        "question": {"type": "string", "description": "The status question to ask"},
                     },
-                    "required": [],
+                    "required": ["question"],
                 },
-                "fn": run_system_check,
+                "fn": ask_status,
             },
         }
 
@@ -118,10 +138,10 @@ class OrchestratorAgent(Agent):
             "You are SafeMesh's front-line agent. You have three ways to respond: "
             "answer directly from what you already know, use ask_retriever if the "
             "request needs looked-up information from the knowledge base, or use "
-            "run_system_check only if the user explicitly asks you to run a system "
-            "check or diagnostic before answering. Pick exactly one path - never "
-            "guess at looked-up information, and never run a system check unless "
-            "asked."
+            "ask_status if the request is about the status of a research job or "
+            "about the mesh/system's own health rather than about document content. "
+            "Pick exactly one path - never guess at looked-up information, and "
+            "never treat a content question as a status question or vice versa."
         )
 
         return self.run_agentic_loop(system_prompt, message.content, tool_specs)

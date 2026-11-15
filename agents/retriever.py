@@ -1,39 +1,38 @@
 # Lane: Mesh + Agents + RAG (Adam)
-# The Research Q&A agent: answers questions using the document store.
+# Flow A's first step: fetches raw chunks (deterministic, one call - the
+# search-vs-no-search reasoning already happened in Orchestrator), then
+# always chains to Summarizer and Citation before replying. No LLM call of
+# its own anymore - it's a fixed pipeline, not an agentic decision-maker.
+
+import json
 
 from agents.base import Agent
 
 
 class RetrieverAgent(Agent):
-    """Answers a question by retrieving relevant chunks and composing a response."""
+    """Fetches document chunks, then hands them through Summarizer and Citation."""
 
     def __init__(self, name: str, document_store):
         super().__init__(name)
         self.document_store = document_store
 
     def receive(self, message):
-        tool_specs = {
-            "retrieve_documents": {
-                "description": "Search the document store for chunks relevant to a query.",
-                "input_schema": {
-                    "type": "object",
-                    "properties": {
-                        "query": {"type": "string", "description": "What to search for"},
-                        "top_k": {"type": "integer", "description": "How many chunks to return"},
-                    },
-                    "required": ["query"],
-                },
-                "fn": self.document_store.retrieve,
-            }
-        }
+        chunks = self.call_tool(self.document_store.retrieve, message.content)
+        if isinstance(chunks, Exception):
+            return f"(retrieval failed: {chunks})"
+        if not chunks:
+            # Nothing matched, or everything got filtered out by the Gate
+            # (e.g. every retrieved chunk looked poisoned) - either way,
+            # there's nothing safe to summarize.
+            return "I couldn't find anything relevant to answer that."
 
-        system_prompt = (
-            "You are SafeMesh's research assistant. Call retrieve_documents "
-            "exactly once, then answer using whatever it returns - do not "
-            "call it again with a reworded query even if the results seem "
-            "incomplete, since it will return the same results regardless "
-            "of phrasing. Base your answer only on what the tool returns, "
-            "and say so plainly if nothing relevant turns up."
-        )
+        digest = self.call_agent("summarizer", "\n".join(c.text for c in chunks), timeout=30.0)
+        if isinstance(digest, Exception):
+            return f"(summarization failed: {digest})"
 
-        return self.run_agentic_loop(system_prompt, message.content, tool_specs)
+        payload = json.dumps({"digest": digest, "chunks": [c.text for c in chunks]})
+        verified = self.call_agent("citation", payload, timeout=30.0)
+        if isinstance(verified, Exception):
+            return f"(citation check failed: {verified})"
+
+        return verified
