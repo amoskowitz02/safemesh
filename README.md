@@ -19,7 +19,7 @@ original pitch (HR/Finance, Customer Support) are stretch goals only.
 ## How the lanes connect
 
 - Everything imports from `mesh/` (`Agent`, `Message`, `MeshBus`) — don't edit those files from outside the Mesh lane, just import from them.
-- The Guardrails lane owns everything behind one function call: `gate.check(message)`. The Mesh lane calls it; nobody else needs to know what's inside `guardrails/`.
+- The Guardrails lane owns everything behind the Gate's own methods (`check`/`process` for messages, `screen_document`/`filter_chunks` for RAG). The Mesh lane calls them; nobody else needs to know what's inside `guardrails/`.
 - The GUI lane reads from `storage/log.py`'s `DecisionLog` table and listens to the `MeshBus` for live traffic. It doesn't need to understand mesh routing or classifier internals.
 
 ### What actually happens when a message is sent
@@ -63,9 +63,7 @@ flowchart LR
     end
 ```
 
-**The gap:** the Gate only sits on `MeshBus.send()` — agent-to-agent messages. It's never called from `DocumentStore.add_document()` or `DocumentStore.retrieve()`. So a document going *into* the knowledge base, and chunks coming *out* of it before an agent reads them, currently pass through completely unchecked. The Gate only catches something once the agent has already read the poisoned content and composed a reply.
-
-This matters because it's exactly the two attacks already planned for the attack suite (Issue #15): a poisoned document planted in the knowledge base, and injected instructions inside a retrieved chunk. As scoped today, there's no hook in the code that could catch either one before the agent ingests it — only after, when it tries to send a reply. Worth deciding whether to add an ingestion-time check (on `add_document`) and/or a retrieval-time check (on `retrieve`, before the chunks reach the agent) — this was actually in the original pitch doc as the "ingestion gate" and "input screening" layers, just not carried into the current scaffold.
+**Resolved (was "the gap" in earlier versions of this doc):** `DocumentStore.add_document()` now calls `gate.screen_document()` at ingestion, and `DocumentStore.retrieve()` calls `gate.filter_chunks()` before returning anything - so both planned attack-suite scenarios (a poisoned document in the knowledge base, an injected chunk at retrieval) now have an actual code path that catches them, not just the agent-to-agent message check. See `redteam/poisoned_docs/` for the fixtures proving this.
 
 ### Open questions — not decided yet, comment on the relevant issue if you have thoughts
 
@@ -84,7 +82,7 @@ See the GitHub Issues/Milestones for the actual task list — this is just the s
 - **M2 — Real functionality:** real RAG + real Jev classifier calls, Gate actually blocks/flags, GUI shows live decisions.
 - **M3 — Polish + demo:** full attack suite, metrics dashboard, security on/off toggle.
 
-Current due dates on M1/M2 are placeholders. Actual dates for all three get locked in at the next team meeting (~6 weeks left in the semester, aiming for roughly one milestone per week with the last ~2 weeks reserved for testing/polish).
+M1 due 11/2, M2 due 11/16 (see `MILESTONE_SUBMISSION.md` for how M2 maps to what's actually been built). M3 due date still TBD.
 
 ## Check-ins
 
@@ -92,13 +90,44 @@ Weekly, Tuesdays 5:30pm (per the team's Expectations Doc). Post what you finishe
 
 ## Setup
 
+This project uses [uv](https://docs.astral.sh/uv/) - it reads `pyproject.toml`/`uv.lock` and manages its own virtual environment, so there's no separate `venv`/`pip install` step.
+
 ```
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+cp .env.example .env   # then fill in your own keys - see below
+uv sync
 ```
 
-`requirements.txt` is currently empty — add what you actually import as you go, don't pre-install things you're not using yet.
+**`.env` keys:**
+- `ANTHROPIC_API_KEY` - required everywhere an agent's LLM "brain" runs (every lane that touches `agents/`, plus the Mesh demo scripts below). Get one at console.anthropic.com.
+- `TYPESAFE_API_KEY` - only needed for the real Jev classifier (Guardrails lane's `--jev` flag below). Everything else defaults to the keyword-based `RuleClassifier`, no key required.
+
+## How to Run
+
+### Mesh + Agents + RAG (Adam)
+
+Three terminals, all from the repo root:
+
+```
+uv run run_mesh.py        # terminal 1 - starts the mesh, loads the real knowledge base, live event log
+uv run mesh_status.py     # terminal 2 - live table of agent states/queues, updates every second
+uv run send_request.py    # terminal 3 - pick a canned prompt (or type your own) and send it
+```
+
+`send_request.py`'s menu lets you address any agent type directly (useful for testing one piece in isolation) or go through the orchestrator (the real user-facing flow - it decides whether a question needs the knowledge base or is a status check). To see concurrent load/queueing in action, run `uv run stress_test.py` in a fourth terminal while the others are up.
+
+### Guardrails + Red Team (Anvesh)
+
+```
+uv run -m redteam            # run every attack with security ON
+uv run -m redteam --off      # same attacks with security OFF (on/off comparison)
+uv run -m redteam --jev      # force the real Jev classifier (needs TYPESAFE_API_KEY)
+uv run -m redteam --rules    # force the keyword RuleClassifier
+uv run -m redteam.live_demo  # local web app driven by the real Gate/QuarantineManager/AttackSuite - opens http://localhost:8765
+```
+
+### GUI + Data/Logging (Pratham)
+
+*(To be filled in once the GUI is up and running.)*
 
 ## A note on AI use
 

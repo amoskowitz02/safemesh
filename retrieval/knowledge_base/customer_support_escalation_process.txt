@@ -1,0 +1,29 @@
+Customer Support Escalation Process
+Team: Support/Ops
+Last updated: June 2026
+
+Most tickets are resolved at Tier 1 using the standard macros and knowledge
+base articles. Escalate when a ticket falls into one of the categories
+below.
+
+Escalate to Tier 2 (senior support) when:
+- The customer has asked for a refund or credit over $200
+- The issue requires looking at account-level data Tier 1 can't access
+- The same bug has been reported by 3 or more customers in the last 24
+  hours
+
+Escalate directly to Engineering (via the #support-engineering channel,
+not a ticket) when:
+- A customer reports data they previously saved is missing or incorrect
+- There's a suspected security issue, even a minor one
+- The product is behaving in a way that doesn't match any known/documented
+  behavior
+
+Escalate to a Support Lead when:
+- A customer is requesting to speak with a manager
+- The conversation has become hostile or abusive toward the support agent
+- You're unsure whether something is a policy exception worth making
+
+When escalating, always include the ticket number, a one-line summary of
+what the customer wants, and what you've already tried - don't make the
+next person start from zero.

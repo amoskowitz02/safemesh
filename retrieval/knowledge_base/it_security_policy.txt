@@ -1,0 +1,26 @@
+IT Security & Device Policy
+Department: IT/Security
+Last updated: April 2026
+
+All company-issued laptops must run the IT-managed security agent, which
+enforces full-disk encryption, a locked screen after 5 minutes of
+inactivity, and automatic security patches. Do not disable or uninstall it
+for any reason - if it's interfering with your work, open a ticket instead.
+
+Passwords: use the company password manager for all work accounts. Password
+reuse across personal and work accounts is not allowed. Multi-factor
+authentication is required on every account that supports it, no
+exceptions.
+
+Public Wi-Fi: avoid connecting to company systems over public Wi-Fi.
+Use the company VPN if you must work from a coffee shop, airport, or
+similar network.
+
+Reporting incidents: if you suspect your account or device has been
+compromised, or you've clicked a phishing link, report it to the
+#security-incidents Slack channel immediately - don't wait to see if
+anything bad happens first. Fast reporting matters more than being right
+about whether it was actually an incident.
+
+Lost or stolen devices must be reported to IT within 24 hours so they can be
+remotely wiped.
