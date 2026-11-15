@@ -144,7 +144,30 @@ Without `--with typesafe-sdk` or without a key, `--jev` stops with a message say
 
 ### GUI + Data/Logging (Pratham)
 
-*(To be filled in once the GUI is up and running.)*
+The dashboard for the safeMesh displays recent gate decisions and live mesh status. It also includes separate, scripted visualization of an infection spreading between agents.
+
+From the repository root, start the mesh in one terminal:
+
+"bash - uv run run_mesh.py"
+
+In second terminal, start the dashboard:
+
+"bash - uv run --with PySide6 -m gui.app"
+
+In the dashboard::
+
+- Select an agent, enter a message and click **SEND** to send it through the real security gate.
+- Use **RECENT DECISION** to view filter and refresh the allowed and blocked decision saved by 'DecisionLog'.
+- Click **Return to Live board** to view the current mesh and quarantine status.
+- Click **Simulate infection** to see a scripted example of infection and
+  quarantine. This visualization does not detect or infect real agents.
+
+Gate decisions are stored locally in `safemesh.db` and remain available after a
+restart. Message previews are shortened, and known secret patterns are masked.
+Avoid using real credentials in demo messages.
+
+The mesh's AI-powered agent responses require `ANTHROPIC_API_KEY` in a local
+`.env` file. Do not commit the `.env` file or share the key.
 
 ## A note on AI use
 
