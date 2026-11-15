@@ -38,6 +38,7 @@ from guardrails.quarantine import QuarantineManager
 from mesh.bus import Message, MeshBus
 from mesh.coordinator import Coordinator
 from retrieval.store import DocumentStore
+from storage.log import DecisionLog
 
 KNOWLEDGE_BASE_DIR = "retrieval/knowledge_base"
 
@@ -76,7 +77,10 @@ def handle_client(conn, bus, coordinator):
 
             if raw == STATUS_QUERY:
                 # mesh_status.py's polling protocol - not a prompt at all.
-                conn.sendall(json.dumps(coordinator.snapshot()).encode("utf-8"))
+                status = coordinator.snapshot()
+                if bus.gate and bus.gate.quarantine_manager:
+                    status["quarantined_senders"] = sorted(bus.gate.quarantine_manager.quarantined_agents())
+                conn.sendall(json.dumps(status).encode("utf-8"))
                 return
 
             if raw.startswith(LEASE_CMD + "|"):
@@ -93,7 +97,9 @@ def handle_client(conn, bus, coordinator):
                 # one stable mailbox route() delivers the reply to.
                 bridge = ClientBridgeAgent(owner)
                 bus.register(bridge)
-                bus.send(Message(sender=owner, recipient=agent_id, content=prompt))
+                if not bus.send(Message(sender=owner, recipient=agent_id, content=prompt)):
+                    conn.sendall(b"Message blocked by the security gate.")
+                    return
                 try:
                     reply = bridge.inbox.get(timeout=60)
                     conn.sendall(str(reply.content).encode("utf-8"))
@@ -123,7 +129,10 @@ def handle_client(conn, bus, coordinator):
             # unique per request, so this is safe regardless of agent type,
             # with no special-casing per type needed here.
             agent_id = coordinator.request_lease(agent_type, owner=bridge.name)
-            bus.send(Message(sender=bridge.name, recipient=agent_id, content=prompt))
+            if not bus.send(Message(sender=bridge.name, recipient=agent_id, content=prompt)):
+                coordinator.release(agent_id, owner=bridge.name)
+                conn.sendall(b"Message blocked by the security gate.")
+                return
 
             try:
                 reply = bridge.inbox.get(timeout=60)
@@ -149,7 +158,7 @@ def main():
     # One real Gate for the whole mesh - RuleClassifier for now (no Jev
     # yet, that's issue #12, Anvesh's). Shared by MeshBus (message-level
     # checks) and the DocumentStore (ingestion/retrieval-level checks).
-    gate = Gate(RuleClassifier.with_default_rules(), QuarantineManager())
+    gate = Gate(RuleClassifier.with_default_rules(), QuarantineManager(), decision_log=DecisionLog())
 
     # Built once at startup, not per-lease - every RetrieverAgent instance
     # shares this same document store, same as a real knowledge base would
