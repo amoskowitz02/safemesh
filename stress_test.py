@@ -28,7 +28,17 @@ def fire(agent_type, prompt, label, results, index):
             s.connect((HOST, PORT))
             s.sendall(f"{agent_type}|{prompt}".encode("utf-8"))
             s.shutdown(socket.SHUT_WR)
-            response = s.recv(65536).decode("utf-8")
+            # A single recv() isn't guaranteed to get the whole response,
+            # especially under the concurrent load this script exists to
+            # create - same bug class already found and fixed in
+            # mesh_status.py and send_request.py. Read until closed.
+            chunks = []
+            while True:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            response = b"".join(chunks).decode("utf-8")
         results[index] = (label, time.time() - start, response[:70].replace("\n", " "))
     except Exception as e:
         results[index] = (label, time.time() - start, f"ERROR: {e}")
@@ -38,8 +48,9 @@ def main():
     parser = argparse.ArgumentParser(description="Stress-test the running SafeMesh with concurrent requests.")
     parser.add_argument("--slow-workers", type=int, default=6, help="Concurrent slow_worker requests (cap is 2 by default, so this forces visible queueing)")
     parser.add_argument("--slow-seconds", type=int, default=6, help="How long each slow_worker request sleeps")
-    parser.add_argument("--retrievers", type=int, default=2, help="Concurrent direct retriever requests (real API calls)")
+    parser.add_argument("--retrievers", type=int, default=2, help="Concurrent direct retriever requests (real API calls, each runs the full fetch->summarize->verify chain)")
     parser.add_argument("--orchestrators", type=int, default=0, help="Concurrent orchestrator requests (real API calls, may delegate)")
+    parser.add_argument("--status", type=int, default=0, help="Concurrent direct status requests (real API calls)")
     args = parser.parse_args()
 
     jobs = []
@@ -49,9 +60,11 @@ def main():
         jobs.append(("retriever", "How many days a week can I work remotely?", f"retriever#{i}"))
     for i in range(args.orchestrators):
         jobs.append(("orchestrator", "How do new hires get access to the platform-eng repo?", f"orchestrator#{i}"))
+    for i in range(args.status):
+        jobs.append(("status", "What's the status of job-104?", f"status#{i}"))
 
     if not jobs:
-        print("Nothing to fire - pass at least one of --slow-workers/--retrievers/--orchestrators.")
+        print("Nothing to fire - pass at least one of --slow-workers/--retrievers/--orchestrators/--status.")
         return
 
     print(f"Firing {len(jobs)} concurrent requests at the mesh - watch mesh_status.py now.\n")

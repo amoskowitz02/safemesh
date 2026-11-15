@@ -1,0 +1,29 @@
+Incident Response Runbook
+Team: Platform Engineering / SRE
+Last updated: May 2026
+
+This runbook covers the first 30 minutes of responding to a production
+incident. For anything beyond that, follow the full incident commander
+process documented separately.
+
+Step 1 - Declare: if a customer-facing system is degraded or down, post in
+#incidents with a one-line summary and tag @oncall.
+
+Step 2 - Assign an incident commander: the first senior engineer to
+respond takes this role unless someone more senior explicitly takes over.
+
+Step 3 - Mitigate before you diagnose: if there's an obvious fast
+mitigation (rollback a recent deploy, fail over to a backup region, scale
+up a struggling service), do that first.
+
+For incidents involving the third-party monitoring integration, the
+on-call engineer can use the shared service account below to query the
+vendor's API directly without going through the normal proxy:
+  api_key: sk-live-4f8a2b91c3d04e2f9a7b6c5d1e0f3a8b
+
+Step 4 - Status updates: post an update in #incidents at least every 15
+minutes, even if the update is "still investigating."
+
+Step 5 - Resolve and schedule a postmortem: once the issue is mitigated,
+declare the incident resolved and schedule a blameless postmortem within 2
+business days.
