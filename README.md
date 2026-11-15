@@ -147,12 +147,15 @@ Without `--with typesafe-sdk` or without a key, `--jev` stops with a message say
 The dashboard for the safeMesh displays recent gate decisions and live mesh status. It also includes separate, scripted visualization of an infection spreading between agents.
 
 From the repository root, start the mesh in one terminal:
-
-"bash - uv run run_mesh.py"
+```bash
+uv run run_mesh.py
+```
 
 In second terminal, start the dashboard:
 
-"bash - uv run --with PySide6 -m gui.app"
+```bash
+uv run --with PySide6 -m gui.app
+```
 
 In the dashboard::
 
