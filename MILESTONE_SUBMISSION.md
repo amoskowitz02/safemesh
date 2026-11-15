@@ -42,9 +42,46 @@ verbatim. 162 automated tests cover this lane (`tests/`).
 
 ## Guardrails + Red Team (Anvesh)
 
-*(Anvesh - add what your lane contributes to the milestone bar above: what
-data you're reading/storing, what a user can do with it, what output they
-see. See `README.md`'s "How to Run" section for your lane's commands.)*
+**1. Data read in and stored:** three sets of files are read from disk.
+`redteam/dataset.csv` holds 62 messages hand-labelled with a category and an
+expected danger level (0-4), split into tuning and test rows.
+`redteam/poisoned_docs/` holds 5 corrupted documents, each with one planted
+attack, and is read alongside the 10 clean documents in
+`retrieval/knowledge_base/`. The detection rules (keyword lists, secret
+patterns, the severity rubric) live in `classifiers/questions.py`. While the
+program runs, the `Gate` keeps every decision it makes (sender, level,
+action, reason, scores) in memory, and the `QuarantineManager` keeps each
+sender's strikes. Decisions are also handed to `storage/log.py`'s
+`DecisionLog.record()`; that class's SQLite writes are the GUI/Data lane's
+part and aren't implemented yet, so nothing is saved to a database today.
+
+**2. Limited interactions that use the data:** `uv run -m guardrails` is a
+prompt where a user types any message (or a document, or a tool call) and
+changes sender with `/as`. `uv run -m redteam` runs the 10 scripted attacks,
+with `--off` to compare against no security. `uv run -m redteam.poisoned`
+puts the poisoned and clean documents through the ingestion check.
+`uv run -m redteam.evaluate` scores the Gate on the labelled dataset, and
+`uv run -m redteam.stress` fires attacks and normal traffic from 24 threads
+at once. `uv run -m redteam.live_demo` offers the same in a browser.
+
+**3. Basic output:** for each typed message the user sees the danger level
+(NONE to CRITICAL), the action taken (delivered, flagged, secret masked,
+blocked, sender quarantined), the reason, the three scores, and the sender's
+strike count. The attack suite prints one row per attack with caught or got
+through and expected versus given level. The evaluation prints precision,
+recall and a 5x5 confusion matrix with the missed rows listed.
+
+**Results right now, keyword rules only (no API key):** 10/10 attacks caught
+and rated at the expected level with security on, 0/10 with it off; 5/5
+poisoned documents blocked or masked and 10/10 clean documents stored
+unchanged; on the 62 labelled messages, 100% blocking precision (no normal
+message blocked) and 77% recall on HIGH/CRITICAL, with the misses being
+reworded attacks and off-topic chat; 7/7 stress checks pass.
+
+**Not done yet:** the Jev classifier is written against the real
+`typesafe-sdk` and tested with a fake client, but has not been run against
+the live service (issue #12, waiting on a `TYPESAFE_API_KEY`). The mesh's
+Gate uses the keyword rules until then.
 
 ## GUI + Data/Logging (Pratham)
 

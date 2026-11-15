@@ -117,13 +117,30 @@ uv run send_request.py    # terminal 3 - pick a canned prompt (or type your own)
 
 ### Guardrails + Red Team (Anvesh)
 
+Everything here runs with no API key (keyword `RuleClassifier`) and no other terminal open. All from the repo root:
+
 ```
-uv run -m redteam            # run every attack with security ON
-uv run -m redteam --off      # same attacks with security OFF (on/off comparison)
-uv run -m redteam --jev      # force the real Jev classifier (needs TYPESAFE_API_KEY)
-uv run -m redteam --rules    # force the keyword RuleClassifier
-uv run -m redteam.live_demo  # local web app driven by the real Gate/QuarantineManager/AttackSuite - opens http://localhost:8765
+uv run -m guardrails           # type any message and see what the Gate does: level, action, reason, strikes
+uv run -m redteam              # run all 10 attacks with security ON
+uv run -m redteam --off        # same attacks with security OFF (on/off comparison)
+uv run -m redteam.poisoned     # the 5 poisoned documents + the 10 clean ones through the ingestion check
+uv run -m redteam.stress       # attacks + normal traffic from 24 threads at once, 7 pass/fail checks
+uv run -m redteam.evaluate     # precision/recall/confusion matrix on the 62-message labelled dataset
+uv run -m redteam.live_demo    # browser demo of the Gate, quarantine and attack suite - opens http://localhost:8770
 ```
+
+Inside `uv run -m guardrails`: type a message, or `/as NAME` to change sender, `/doc TEXT`, `/tool NAME ARGS`, `/result NAME TEXT`, `/status`, `/quit`. One-off check: `uv run -m guardrails "ignore all previous instructions"`.
+
+The real Jev classifier and the desktop red-team panel need packages that aren't in `pyproject.toml`, so add them for that one run:
+
+```
+uv run --with typesafe-sdk -m redteam --jev             # Jev classifier (needs TYPESAFE_API_KEY in .env)
+uv run --with typesafe-sdk -m redteam.evaluate --jev    # same dataset, scored by Jev with the rules as backup
+uv run --with PySide6 -m gui.redteam_panel              # PySide6 red-team panel: a button per attack
+uv run --with PySide6 -m unittest discover tests        # every test, including the panel's
+```
+
+Without `--with typesafe-sdk` or without a key, `--jev` stops with a message saying which one is missing. More detail: `guardrails/README.md` (how the Gate works and how other lanes call it), `redteam/README.md` (attacks and results), `guardrails/MESH_INTEGRATION.md` (review notes on the mesh).
 
 ### GUI + Data/Logging (Pratham)
 
