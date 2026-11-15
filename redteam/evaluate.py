@@ -42,7 +42,7 @@ def build_gate(use_jev=False, use_rules=False) -> Gate:
     rules = RuleClassifier.with_default_rules()
     if use_rules:
         return Gate(rules, QuarantineManager())
-    primary = JevClassifier() if use_jev else default_classifier()
+    primary = JevClassifier().ensure_ready() if use_jev else default_classifier()
     secondary = rules if not isinstance(primary, RuleClassifier) else None
     return Gate(primary, QuarantineManager(), secondary_classifier=secondary)
 
@@ -80,7 +80,10 @@ def main(argv=None):
     group.add_argument("--rules", action="store_true", help="keyword rules only")
     args = parser.parse_args(argv)
 
-    gate = build_gate(args.jev, args.rules)
+    try:
+        gate = build_gate(args.jev, args.rules)
+    except RuntimeError as exc:
+        parser.exit(2, f"Cannot use Jev: {exc}\n")
     names = " + ".join(type(c).__name__ for c in (gate.classifier, gate.secondary_classifier) if c)
     print_report(evaluate(gate, load_dataset(split=args.split)), f"Classifier: {names}   split: {args.split}")
 

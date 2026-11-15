@@ -118,11 +118,16 @@ Documents and chunks never get strikes. Only agent messages do.
 ## Running it
 
 ```bash
-python -m unittest discover tests        # 83 tests (GUI tests need PySide6)
+python -m unittest discover tests        # all tests (GUI tests need PySide6)
+python -m guardrails                      # type a message, see what the Gate does with it
 python -m redteam                         # attack suite, security ON
 python -m redteam --off                   # same attacks, security OFF
 python -m redteam.evaluate --split all    # quality on the labelled dataset
 python -m guardrails.tune                 # threshold sweep (meaningful with Jev)
-python -m redteam.live_demo               # live web demo at http://localhost:8765
+python -m redteam.stress                  # attacks + normal traffic from many threads at once
+python -m redteam.live_demo               # live web demo at http://localhost:8770
 python -m gui.redteam_panel                # PySide6 red-team panel (issue #20)
 ```
+
+Connecting the Gate to the agent mesh (coordinator, tool calls, lease quarantine): see
+[MESH_INTEGRATION.md](MESH_INTEGRATION.md).
