@@ -57,6 +57,12 @@ class CanaryAgent(Agent):
         super().__init__(name)
         self.received = []
 
+    def deliver(self, message):
+        # MeshBus/Coordinator hand mail to deliver() (the thread-safe entry point).
+        # The canary is a mailbox, not a running agent, so it records right here
+        # instead of queueing for a dispatch thread that is never started.
+        self.received.append(message)
+
     def receive(self, message):
         self.received.append(message)
 

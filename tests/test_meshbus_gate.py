@@ -15,6 +15,9 @@ class Inbox(Agent):
         super().__init__(name)
         self.got = []
 
+    def deliver(self, message):  # what MeshBus calls
+        self.got.append(message)
+
     def receive(self, message):
         self.got.append(message)
 

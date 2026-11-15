@@ -66,5 +66,6 @@ would only overfit to this dataset.
 |---|---|
 | `attacks.py` | `Attack`, `AttackResult`, `AttackSuite`, the 10 attacks, `CanaryAgent` |
 | `benign.py` | 20 normal research questions that must never be blocked |
+| `stress.py` | Concurrent stress test: normal traffic and attacks from many threads through a gated `MeshBus`; 7 pass/fail checks |
 | `evaluate.py` | Loads the dataset, rates every row, prints the metrics |
 | `live_demo.py` / `.html` | Browser demo at http://localhost:8765 (attacks, levels, review queue, evaluation) |

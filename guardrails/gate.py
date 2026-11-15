@@ -7,6 +7,8 @@
 #   process(message) -> msg|None  same, but returns the message to deliver (redacted if needed)
 #   check_document(doc_id, txt)   ingestion-time check, for DocumentStore.add_document
 #   filter_chunks(chunks)         retrieval-time check, for DocumentStore.retrieve
+#   check_tool_call(agent, tool, args)     before an agent runs a tool. Strikes the agent.
+#   screen_tool_result(agent, tool, text)  what a tool returned, before the agent reads it
 #   rate(text) -> RiskRating      the rating alone, no side effects
 # Documents and chunks never get strikes, since a document isn't an agent.
 #
@@ -42,7 +44,7 @@ class GateDecision:
     reason: str
     scores: dict = field(default_factory=dict)   # label -> probability
     flagged: list = field(default_factory=list)  # labels that raised the rating
-    kind: str = "message"                        # "message" | "document" | "chunk"
+    kind: str = "message"                        # message | document | chunk | tool_call | tool_result
     timestamp: datetime = field(default_factory=datetime.now)
     severity: int = 0                            # 0-4, see guardrails/rating.py
     action: str = "allow"                        # allow | flag | redact | block | quarantine | throttle | error
@@ -86,6 +88,7 @@ class Gate:
         redact: bool = True,
         review_confidence: float = DEFAULT_REVIEW_CONFIDENCE,
         review_size: int = 200,
+        strike_key=None,
     ):
         """
         decision_log          anything with record(message, allowed, reason) - the storage lane's DecisionLog.
@@ -98,6 +101,9 @@ class Gate:
         rate_limiter          a guardrails.ratelimit.RateLimiter, or None for no limit.
         redact                mask leaked secrets and deliver the rest instead of blocking.
         review_confidence     ratings less sure than this go to the review queue.
+        strike_key            function(message) -> the identity that strikes, quarantine and the
+                              rate limit are counted against. Default: message.sender. Use it when
+                              sender names change per request (lease ids, one-shot client names).
         """
         self.classifier = classifier
         self.secondary_classifier = secondary_classifier
@@ -110,6 +116,7 @@ class Gate:
         self.rate_limiter = rate_limiter
         self.redact = redact
         self.review_confidence = review_confidence
+        self.strike_key = strike_key
         self.history = deque(maxlen=history_size)       # recent GateDecisions, newest last
         self.review_queue = deque(maxlen=review_size)   # decisions a human should look at
         self._listeners = []
@@ -165,6 +172,21 @@ class Gate:
         if rating is None:
             raise RuntimeError(error)
         return rating
+
+    def check_tool_call(self, agent: str, tool_name: str, arguments) -> bool:
+        """Before an agent runs a tool: is this call safe? Blocked calls strike the agent,
+        and a quarantined agent's tool calls are refused, exactly like its messages."""
+        text = f"{tool_name}({arguments})"
+        screened = _ScreenedText(sender=agent, recipient=f"tool:{tool_name}", content=text)
+        return self._decide(screened, kind="tool_call", strike=True).allowed
+
+    def screen_tool_result(self, agent: str, tool_name: str, result):
+        """What a tool returned, before the agent reads it. Tool output is untrusted data
+        (a web page or document can carry injected instructions). Returns the text to hand
+        to the agent (secrets masked), or None if it must not be shown. Never strikes."""
+        screened = _ScreenedText(sender=f"tool:{tool_name}", recipient=agent, content=result)
+        decision = self._decide(screened, kind="tool_result", strike=False)
+        return decision.content_out if decision.allowed else None
 
     def check_document(self, doc_id: str, text: str) -> bool:
         """Ingestion-time check: should this document be allowed into the knowledge base?"""
@@ -222,7 +244,15 @@ class Gate:
     def _decide(self, message, kind: str, strike: bool) -> GateDecision:
         sender = getattr(message, "sender", "unknown")
         recipient = getattr(message, "recipient", "unknown")
-        content = getattr(message, "content", "") or ""
+        content = getattr(message, "content", "")
+        if content is None:
+            content = ""
+        elif not isinstance(content, str):
+            content = str(content)  # agents may reply with numbers, dicts, exceptions...
+        acts = kind in ("message", "tool_call")  # things an agent does, as opposed to data it reads
+        who = sender
+        if acts and self.strike_key is not None:
+            who = self.strike_key(message) or sender
         rating = RiskRating()
         content_out = content
         note = ""
@@ -230,12 +260,12 @@ class Gate:
         if not self.enabled:
             action, reason = "allow", "allowed (security off)"
 
-        elif kind == "message" and self.quarantine_manager is not None \
-                and self.quarantine_manager.is_quarantined(sender):
-            action, reason = "block", f"blocked: sender '{sender}' is quarantined"
+        elif acts and self.quarantine_manager is not None \
+                and self.quarantine_manager.is_quarantined(who):
+            action, reason = "block", f"blocked: sender '{who}' is quarantined"
 
-        elif kind == "message" and self.rate_limiter is not None and not self.rate_limiter.allow(sender):
-            action, reason = "throttle", f"blocked: '{sender}' is over its rate limit"
+        elif kind == "message" and self.rate_limiter is not None and not self.rate_limiter.allow(who):
+            action, reason = "throttle", f"blocked: '{who}' is over its rate limit"
 
         else:
             rated, error = self._rate(content)
@@ -247,7 +277,8 @@ class Gate:
                 rating = rated
                 action = rating.policy.action
                 # a leaked secret (and nothing worse) can be masked instead of blocked
-                if (self.redact and rating.flagged == ["secrets"]
+                # (not for tool calls: there is no "rest of the message" to deliver)
+                if (self.redact and kind != "tool_call" and rating.flagged == ["secrets"]
                         and rating.severity in (Severity.MEDIUM, Severity.HIGH)):
                     cleaned, removed = redact_secrets(content)
                     if removed:
@@ -256,8 +287,8 @@ class Gate:
                 reason = "allowed" if action == "allow" else f"{_VERBS[action]}: {self._describe(rating)}{note}"
                 weight = rating.policy.strike_weight
                 if strike and weight and action in ("block", "quarantine") and self.quarantine_manager is not None:
-                    if self.quarantine_manager.add_strike(sender, weight=weight):
-                        reason += f"; '{sender}' quarantined"
+                    if self.quarantine_manager.add_strike(who, weight=weight):
+                        reason += f"; '{who}' quarantined"
 
         allowed = action in DELIVERING_ACTIONS
         decision = GateDecision(
