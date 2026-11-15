@@ -12,17 +12,21 @@ import time
 
 
 class QuarantineManager:
-    def __init__(self, strike_limit: int = 3, strike_ttl: float = None, clock=time.monotonic):
+    def __init__(self, strike_limit: int = 3, strike_ttl: float = None, clock=time.monotonic,
+                 on_quarantine=None):
         """
-        strike_limit  strikes (inside the decay window) that trigger quarantine
-        strike_ttl    seconds a strike keeps counting; None = forever
-        clock         function returning the current time in seconds (tests pass a fake)
+        strike_limit   strikes (inside the decay window) that trigger quarantine
+        strike_ttl     seconds a strike keeps counting; None = forever
+        clock          function returning the current time in seconds (tests pass a fake)
+        on_quarantine  called once with the agent name when it becomes quarantined, e.g. so
+                       the mesh coordinator can release that agent's lease
         """
         if strike_limit < 1:
             raise ValueError("strike_limit must be at least 1")
         self.strike_limit = strike_limit
         self.strike_ttl = strike_ttl
         self.clock = clock
+        self.on_quarantine = on_quarantine
         self._strikes = {}  # agent name -> list of (timestamp, weight)
         self._quarantined = set()
         self._lock = threading.Lock()  # GUI and mesh may touch this from different threads
@@ -45,9 +49,17 @@ class QuarantineManager:
             raise ValueError("weight must be at least 1")
         with self._lock:
             self._strikes.setdefault(agent_name, []).append((self.clock(), weight))
-            if self._live_count(agent_name) >= self.strike_limit:
+            newly = (agent_name not in self._quarantined
+                     and self._live_count(agent_name) >= self.strike_limit)
+            if newly:
                 self._quarantined.add(agent_name)
-            return agent_name in self._quarantined
+            quarantined = agent_name in self._quarantined
+        if newly and self.on_quarantine is not None:
+            try:  # outside the lock; a broken callback must not undo the quarantine
+                self.on_quarantine(agent_name)
+            except Exception:
+                pass
+        return quarantined
 
     def is_quarantined(self, agent_name: str) -> bool:
         with self._lock:

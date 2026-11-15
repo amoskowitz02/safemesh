@@ -25,7 +25,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     if args.jev:
-        classifier = JevClassifier()
+        try:
+            classifier = JevClassifier().ensure_ready()
+        except RuntimeError as exc:
+            parser.exit(2, f"Cannot use Jev: {exc}\n"
+                           "With uv:  uv run --with typesafe-sdk -m redteam --jev   (and set TYPESAFE_API_KEY in .env)\n")
     elif args.rules:
         classifier = RuleClassifier.with_default_rules()
     else:
