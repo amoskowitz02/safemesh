@@ -144,20 +144,20 @@ Without `--with typesafe-sdk` or without a key, `--jev` stops with a message say
 
 ### GUI + Data/Logging (Pratham)
 
-The dashboard for the safeMesh displays recent gate decisions and live mesh status. It also includes separate, scripted visualization of an infection spreading between agents.
+The dashboard for SafeMesh displays recent gate decisions and live mesh status. It also includes a separate, scripted visualization of an infection spreading between agents.
 
 From the repository root, start the mesh in one terminal:
 ```bash
 uv run run_mesh.py
 ```
 
-In second terminal, start the dashboard:
+In a second terminal, start the dashboard:
 
 ```bash
 uv run --with PySide6 -m gui.app
 ```
 
-In the dashboard::
+In the dashboard:
 
 - Select an agent, enter a message and click **SEND** to send it through the real security gate.
 - Use **RECENT DECISION** to view filter and refresh the allowed and blocked decision saved by 'DecisionLog'.
