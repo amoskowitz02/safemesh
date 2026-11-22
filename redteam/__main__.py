@@ -8,6 +8,14 @@
 
 import argparse
 
+from dotenv import load_dotenv
+
+# Loads TYPESAFE_API_KEY (and anything else) from a local .env file, same as
+# run_mesh.py already does - without this, --jev can't see the key even
+# when it's sitting right there in .env, since nothing else in this entry
+# point reads dotenv files.
+load_dotenv()
+
 from classifiers.base import JevClassifier, RuleClassifier, default_classifier
 from guardrails.gate import Gate
 from guardrails.quarantine import QuarantineManager

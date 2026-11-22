@@ -6,4 +6,5 @@ dependencies = [
     "anthropic>=2.6.0",
     "chromadb>=1.5.9",
     "python-dotenv>=1.2.4",
+    "typesafe-sdk>=0.7.5",
 ]
