@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 
+import mesh.coordinator as coordinator_module
 from agents.base import Agent
 from mesh.bus import Message
 from mesh.coordinator import Coordinator
@@ -61,6 +62,31 @@ class RequestLeaseTests(unittest.TestCase):
         self.assertIn("id", second_result)
         self.assertEqual(c.snapshot()["by_type"]["dummy"]["active"], 1)
         c.release(second_result["id"], owner="owner-2")
+
+    def test_cap_exhausted_past_lease_timeout_raises_instead_of_hanging_forever(self):
+        # Issue #18 - a loop of agents recursively leasing each other can
+        # exhaust a type's cap with no slot ever coming free. Without a
+        # timeout here, request_lease() would block the calling thread
+        # forever; this proves it instead fails cleanly within bounded time.
+        original_timeout = coordinator_module.LEASE_TIMEOUT
+        coordinator_module.LEASE_TIMEOUT = 0.1  # short, just for this test
+        try:
+            c = make_coordinator({"dummy": 1})
+            first_id = c.request_lease("dummy", owner="owner-1")  # takes the only slot, never released
+
+            start = time.time()
+            with self.assertRaises(TimeoutError):
+                c.request_lease("dummy", owner="owner-2")
+            elapsed = time.time() - start
+
+            self.assertLess(elapsed, 2)  # resolved quickly, not stuck forever
+            # Bookkeeping for the failed waiter must not be left stuck -
+            # otherwise every failed attempt would permanently inflate
+            # queue_length and make snapshot() lie about real demand.
+            self.assertEqual(c.snapshot()["by_type"]["dummy"]["queue_length"], 0)
+            c.release(first_id, owner="owner-1")
+        finally:
+            coordinator_module.LEASE_TIMEOUT = original_timeout
 
     def test_reusing_an_agent_id_for_the_same_owner_does_not_consume_a_new_slot(self):
         c = make_coordinator({"dummy": 1})

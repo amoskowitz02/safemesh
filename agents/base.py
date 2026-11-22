@@ -251,7 +251,16 @@ class Agent(ABC):
             )
 
         self._log(f"asking a {agent_type} agent for help")
-        correlation_id = self.mesh.request_lease(agent_type, owner=self.agent_id, agent_id=agent_id)
+        try:
+            correlation_id = self.mesh.request_lease(agent_type, owner=self.agent_id, agent_id=agent_id)
+        except TimeoutError as e:
+            # No slot ever freed up (issue #18 - e.g. a loop of agents
+            # recursively leasing each other until a type's cap is
+            # exhausted). Same "return the exception, don't raise" pattern
+            # as the reply-wait timeout below, so callers don't need to
+            # special-case this failure mode.
+            self._log(f"couldn't get a {agent_type} lease: {e}")
+            return e
 
         reply_q = queue.Queue()
         with self._lock:

@@ -17,6 +17,15 @@ from agents.base import Agent
 # happen in seconds, without changing the real default.
 WARM_TTL = float(os.environ.get("SAFEMESH_WARM_TTL", "30.0"))
 
+# Issue #18: seconds request_lease() will wait for a free slot before giving
+# up, so an agent-to-agent loop that keeps leasing instances of a type whose
+# cap is already full (e.g. a buggy agent recursively calling back into its
+# own type through call_agent()) fails cleanly instead of blocking a thread
+# forever. Generous on purpose - legitimate queueing under heavy concurrent
+# load (see stress_test.py) can genuinely take a while and must not trip
+# this. Overridable the same way WARM_TTL is, for fast tests/demos.
+LEASE_TIMEOUT = float(os.environ.get("SAFEMESH_LEASE_TIMEOUT", "60.0"))
+
 
 @dataclass
 class Lease:
@@ -72,9 +81,16 @@ class Coordinator:
 
         with self._lock:
             self._waiting_counts[agent_type] += 1
-        self._semaphores[agent_type].acquire()
+        acquired = self._semaphores[agent_type].acquire(timeout=LEASE_TIMEOUT)
         with self._lock:
             self._waiting_counts[agent_type] -= 1
+
+        if not acquired:
+            self._log(f"{owner} gave up waiting for a {agent_type} slot after {LEASE_TIMEOUT:.0f}s")
+            raise TimeoutError(
+                f"no {agent_type} slot available within {LEASE_TIMEOUT:.0f}s "
+                f"(type is at its instance cap - possible stuck loop)"
+            )
 
         instance = self._factories[agent_type]()
         instance.attach_mesh(self)

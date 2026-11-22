@@ -262,6 +262,25 @@ class CallAgentTests(unittest.TestCase):
         self.assertIsInstance(result, TimeoutError)
         self.assertEqual(agent._pending, {})
 
+    def test_lease_timeout_returns_a_timeout_error_without_raising(self):
+        # Issue #18 - request_lease() itself can time out (type at its
+        # instance cap with no slot freeing up), distinct from the reply-
+        # wait timeout above. Should fail the same safe way: return the
+        # exception instead of raising, and never register a pending waiter
+        # for a lease that was never actually granted.
+        agent = EchoAgent("x")
+        agent.agent_id = "lease-1"
+
+        def never_grants_a_lease(agent_type, owner, agent_id=None):
+            raise TimeoutError(f"no {agent_type} slot available within 60s")
+
+        agent.mesh = SimpleNamespace(request_lease=never_grants_a_lease, route=lambda message: None)
+
+        result = agent.call_agent("retriever", "a question")
+
+        self.assertIsInstance(result, TimeoutError)
+        self.assertEqual(agent._pending, {})
+
 
 class ContextStubTests(unittest.TestCase):
     def test_base_snapshot_context_is_empty(self):
