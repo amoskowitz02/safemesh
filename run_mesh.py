@@ -27,20 +27,15 @@ sys.stdout.reconfigure(line_buffering=True)
 # set some other way (e.g. exported in the shell).
 load_dotenv()
 
-from agents.citation import CitationAgent
-from agents.demo import ClientBridgeAgent, FakeJobTracker, OrchestratorAgent, SlowWorkerAgent
-from agents.retriever import RetrieverAgent
-from agents.status import StatusAgent
-from agents.summarizer import SummarizerAgent
+from agents.demo import ClientBridgeAgent
 from classifiers.base import RuleClassifier
 from guardrails.gate import Gate
 from guardrails.quarantine import QuarantineManager
 from mesh.bus import Message, MeshBus
 from mesh.coordinator import Coordinator
+from mesh_config import CAPS, KNOWLEDGE_BASE_DIR, build_factories
 from retrieval.store import DocumentStore
 from storage.log import DecisionLog
-
-KNOWLEDGE_BASE_DIR = "retrieval/knowledge_base"
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -56,10 +51,10 @@ LEASE_CMD = "__lease__"      # __lease__|{agent_type}|{owner} -> agent_id
 SEND_CMD = "__send__"        # __send__|{agent_id}|{owner}|{prompt} -> reply
 RELEASE_CMD = "__release__"  # __release__|{agent_id}|{owner} -> "released"
 
-# Every registered agent type, leased uniformly - add a new type here (plus
-# its factory/cap below in main()) and it's immediately testable the same
-# way as the other two, no special-casing needed anywhere else.
-AGENT_TYPES = {"retriever", "orchestrator", "slow_worker", "summarizer", "citation", "status"}
+# Every registered agent type, leased uniformly - add a new type to
+# mesh_config.CAPS/build_factories() and it's immediately testable the same
+# way as the others, no special-casing needed anywhere else.
+AGENT_TYPES = set(CAPS)
 
 
 def handle_client(conn, bus, coordinator):
@@ -169,18 +164,8 @@ def main():
 
     coordinator = Coordinator(
         bus=None,
-        caps={
-            "retriever": 3, "orchestrator": 3, "slow_worker": 2,
-            "summarizer": 3, "citation": 3, "status": 2,
-        },
-        factories={
-            "retriever": lambda: RetrieverAgent("retriever", document_store),
-            "orchestrator": lambda: OrchestratorAgent("orchestrator"),
-            "slow_worker": lambda: SlowWorkerAgent("slow_worker"),
-            "summarizer": lambda: SummarizerAgent("summarizer"),
-            "citation": lambda: CitationAgent("citation"),
-            "status": lambda: StatusAgent("status", FakeJobTracker()),
-        },
+        caps=CAPS,
+        factories=build_factories(document_store),
     )
     bus = MeshBus(gate=gate, coordinator=coordinator)
     coordinator._bus = bus

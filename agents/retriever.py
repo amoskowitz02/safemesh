@@ -5,6 +5,7 @@
 # its own anymore - it's a fixed pipeline, not an agentic decision-maker.
 
 import json
+import time
 
 from agents.base import Agent
 
@@ -29,6 +30,14 @@ class RetrieverAgent(Agent):
         digest = self.call_agent("summarizer", "\n".join(c.text for c in chunks), timeout=30.0)
         if isinstance(digest, Exception):
             return f"(summarization failed: {digest})"
+
+        # A Gate block now resolves almost instantly (coordinator.route()
+        # bounces an immediate synthetic reply rather than making the caller
+        # sit out its full timeout), so back-to-back blocked calls can land
+        # within the same animation frame and look simultaneous on the live
+        # mesh grid. This pause is purely so a human watching it can see each
+        # hop distinctly - negligible next to a real LLM call's own latency.
+        time.sleep(0.4)
 
         payload = json.dumps({"digest": digest, "chunks": [c.text for c in chunks]})
         verified = self.call_agent("citation", payload, timeout=30.0)

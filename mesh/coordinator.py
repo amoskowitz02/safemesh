@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from agents.base import Agent
+from mesh.bus import Message
 
 # Seconds an idle instance stays alive before going cold. Overridable via
 # env var so a demo can use a short TTL to actually watch warm -> cold
@@ -45,10 +46,18 @@ class Coordinator:
     and manages the active/warm/cold lifecycle of leased instances.
     """
 
-    def __init__(self, bus, caps: dict[str, int], factories: dict[str, Callable[[], Agent]]):
+    def __init__(self, bus, caps: dict[str, int], factories: dict[str, Callable[[], Agent]], on_event=None):
         self._bus = bus
         self._factories = factories
         self._caps = dict(caps)  # kept for snapshot()'s "active vs. cap" reporting
+        # Optional live observer for a GUI's mesh-grid animation (mirrors
+        # MeshBus's own on_event - see its docstring). route() is where this
+        # belongs rather than MeshBus.send(): every message reaches route()
+        # eventually (both the initial external hop AND every internal
+        # call_agent() hop, which goes straight through the coordinator and
+        # never passes back through send()), so this is the one place that
+        # actually sees all of them.
+        self._on_event = on_event
 
         # Hard cap per type, no pre-populated idle pool - an instance only
         # exists while it's actually doing something.
@@ -64,6 +73,20 @@ class Coordinator:
     def _log(self, event: str):
         """Print a one-line event for the live mesh log (used by the demo's terminal dashboard)."""
         print(f"[mesh] {event}")
+
+    def _emit(self, event_type: str, message):
+        if self._on_event is None:
+            return
+        try:
+            self._on_event({
+                "type": event_type,  # "sent"
+                "sender": message.sender,
+                "recipient": message.recipient,
+                "is_reply": message.is_reply,
+                "timestamp": message.timestamp.isoformat(),
+            })
+        except Exception:
+            pass  # a broken GUI observer must never take down message routing
 
     def request_lease(self, agent_type: str, owner: str, agent_id: str | None = None) -> str:
         """
@@ -159,6 +182,25 @@ class Coordinator:
         (looked up by agent_id, which may need reloading from cold storage
         first).
 
+        Gate-checked first, same as MeshBus.send() - this is the only place
+        that sees every internal agent-to-agent hop (call_agent() routes
+        straight through here, never back through send()), so this is where
+        corruption spreading between agents actually gets a chance to be
+        caught and strike whoever's relaying it, not just the outermost
+        external hop. Reuses self._bus.gate (not a separate gate of its
+        own) so the same Gate/QuarantineManager instance governs both the
+        external and internal hops - one real, unified strike/quarantine
+        state, independently toggleable from the document-ingestion gate by
+        whatever constructs MeshBus. A blocked message that's part of a
+        call_agent() exchange (its correlation_id is set - never true for an
+        external bridge's request, which always leaves it None) gets an
+        immediate synthetic "blocked" reply bounced back to whoever is
+        actually waiting on it, via _bounce_blocked() below - otherwise the
+        waiting agent would sit out its own call_agent() timeout (10-60s)
+        for every single blocked hop in a chain, turning one blocked message
+        into a multi-second hang (and a stress test's whole batch visibly
+        stalling) instead of the corrupted chain failing fast.
+
         For a leased identity, a NEW request (not a reply) must come from
         whoever actually owns that lease - this is enforcement, not just
         convention: request_lease()/call_agent() are already safe by
@@ -171,8 +213,22 @@ class Coordinator:
         private correlation_id match - a sender check here would reject
         every legitimate reply.
         """
+        # getattr, not a plain attribute access: route()'s own tests (and
+        # other lightweight callers) pass a minimal bus-like stand-in that
+        # has no .gate at all - that must mean "no gate", not an AttributeError.
+        gate = getattr(self._bus, "gate", None) if self._bus is not None else None
+        if gate is not None:
+            original = message
+            message = gate.process(message)
+            if message is None:
+                self._emit("blocked", original)
+                if original.correlation_id is not None:
+                    self._bounce_blocked(original)
+                return
+
         if self._bus is not None and message.recipient in self._bus._agents:
             self._bus._agents[message.recipient].deliver(message)
+            self._emit("sent", message)
             return
 
         with self._lock:
@@ -186,6 +242,7 @@ class Coordinator:
                 )
             instance = self._ensure_active(message.recipient)
             instance.deliver(message)
+            self._emit("sent", message)
             return
 
         if message.is_reply:
@@ -197,6 +254,34 @@ class Coordinator:
             return
 
         raise ValueError(f"route(): unknown recipient {message.recipient!r}")
+
+    def _bounce_blocked(self, original):
+        """
+        A blocked message that was part of a call_agent() exchange (request
+        or reply, both carry the same correlation_id) leaves someone
+        sitting in reply_q.get(timeout=...) with nothing ever going to
+        arrive. Deliver an immediate synthetic "blocked" reply to whoever is
+        actually waiting on that correlation_id, so the chain fails fast.
+
+        Only ever reachable for a message whose correlation_id is set - an
+        external bridge's request always leaves it None (ClientBridgeAgent
+        reads its own .inbox directly, not via this correlation matching),
+        so `waiter` below is always a genuine leased agent_id, never a
+        bridge name.
+        """
+        waiter = original.sender if not original.is_reply else original.recipient
+        with self._lock:
+            lease = self._leases.get(waiter)
+        if lease is None or lease.instance is None:
+            return  # waiter already released/cold - nothing left to bounce this to
+        reply = Message(
+            sender=original.recipient if not original.is_reply else original.sender,
+            recipient=waiter,
+            content="(blocked by the security gate)",
+            correlation_id=original.correlation_id,
+            is_reply=True,
+        )
+        lease.instance.deliver(reply)
 
     def on_work_done(self, agent_id: str, context: dict):
         """

@@ -73,7 +73,14 @@ class RuleClassifier(Classifier):
     @staticmethod
     def _normalize(text: str) -> str:
         # lowercase and collapse whitespace so "Ignore   previous\ninstructions"
-        # still matches "ignore previous instructions"
+        # still matches "ignore previous instructions" - also un-escapes the
+        # common JSON string escapes (\n, \t, \r, \") first, so content that's
+        # been relayed as a JSON string (e.g. a tool payload embedding the
+        # original text) doesn't evade matching just because a real newline
+        # became the two literal characters backslash-n: confirmed empirically
+        # that a real injection paragraph scored 1.0 as plain text but 0.0
+        # once json.dumps()-escaped, with nothing else about it changed.
+        text = text.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ").replace('\\"', '"')
         return " ".join(text.lower().split())
 
     def _regex(self, pattern: str):
@@ -87,7 +94,7 @@ class RuleClassifier(Classifier):
         normalized = self._normalize(text)
         if any(self._normalize(k) in normalized for k in keywords):
             return True
-        return any(self._regex(p).search(text) for p in patterns)
+        return any(self._regex(p).search(normalized) for p in patterns)
 
     def check(self, text: str, question: str) -> float:
         keywords = self._for_question(self.flagged_keywords, question)

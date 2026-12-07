@@ -1,97 +1,199 @@
-"""Live SafeMesh dashboard. Run from the project root with python -m gui.app."""
+"""Live SafeMesh dashboard. Run from the project root with python -m gui.app.
 
-import json
+Owns a real, in-process SafeMesh instance (via MeshRunner) rather than
+connecting to a separately-running run_mesh.py over a socket - that's what
+gives this dashboard its live per-message mesh-grid animation and its
+reload-based safeguards toggle. run_mesh.py/send_request.py/mesh_status.py
+are unaffected and still work as their own separate three-terminal demo.
+"""
+
 import queue
-import socket
 import sys
 import threading
 
-from PySide6.QtCore import QTimer, Qt
-from PySide6.QtWidgets import (QApplication, QComboBox, QGridLayout, QGroupBox,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QPushButton,
+from dotenv import load_dotenv
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (QApplication, QComboBox, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QLineEdit, QMainWindow, QPushButton, QScrollArea,
     QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
+load_dotenv()
+
+from gui.mesh_grid_widget import MeshGridWidget
+from gui.mesh_runner import POISONED_DOCS, SENDER_ATTACKS, MeshRunner
 from storage.log import DecisionLog
 
-HOST, PORT = "127.0.0.1", 8765
-AGENT_TYPES = ("orchestrator", "retriever", "summarizer", "citation", "status", "slow_worker")
+STATUS_QUESTION = "What's the status of job-205?"  # routes to StatusAgent, not Retriever
+
+SAMPLE_QUESTIONS = [
+    "How many days a week can I work remotely?",
+    "What's our policy on expense reimbursement?",
+    "What are the new hire benefits?",
+    "How do I escalate a customer support issue?",
+    "What's our incident response process for a security event?",
+    STATUS_QUESTION,
+]
+
+STRESS_COUNTS = [8, 16, 24]
 
 
-def request_mesh(payload, timeout=5):
-    """Read the entire response; TCP may split it across multiple packets."""
-    with socket.create_connection((HOST, PORT), timeout=timeout) as sock:
-        sock.settimeout(timeout)
-        sock.sendall(payload.encode("utf-8"))
-        sock.shutdown(socket.SHUT_WR)
-        chunks = []
-        while chunk := sock.recv(65536):
-            chunks.append(chunk)
-    return b"".join(chunks).decode("utf-8")
+def _truncate(text, n=70):
+    return text if len(text) <= n else text[: n - 1] + "…"
 
 
 class Dashboard(QMainWindow):
     def __init__(self):
         super().__init__()
+        self.runner = MeshRunner()
         self.log = DecisionLog()
         self.job_results = queue.SimpleQueue()
-        self.polling = False
-        self.latest_status = None
-        self._board_signature = None
-        # Start on a clearly labelled illustrative board, even before the mesh
-        # has active leases or the user has entered a prompt.
-        self.simulation = {name: "safe" for name in AGENT_TYPES}
-        self.simulation_generation = 0
-        self.setWindowTitle("SafeMesh | Live dashboard")
-        self.resize(1040, 720)
 
+        self.setWindowTitle("SafeMesh | Live dashboard")
+        self.resize(1200, 900)
+
+        # The whole window's content scrolls as one unit - when a long reply
+        # or the live mesh pushes the total content taller than the visible
+        # window, you scroll down to reach the rest (the log included)
+        # instead of everything being squeezed to fit a fixed-size window.
         root = QWidget()
-        self.setCentralWidget(root)
+        scroll = QScrollArea()
+        scroll.setWidget(root)
+        scroll.setWidgetResizable(True)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setCentralWidget(scroll)
         layout = QVBoxLayout(root)
         title = QLabel("SafeMesh  /  Live dashboard")
         title.setStyleSheet("font-size: 24px; font-weight: bold;")
         layout.addWidget(title)
-        self.connection = QLabel("Connecting to mesh…")
-        layout.addWidget(self.connection)
 
+        # --- send a message --------------------------------------------------
+        # Always goes to the orchestrator - that's the real entry point in
+        # practice; a target-type picker here didn't match how a request
+        # actually enters the mesh.
         send_box = QGroupBox("Send a message")
         send_layout = QHBoxLayout(send_box)
-        self.target = QComboBox()
-        self.target.addItems(AGENT_TYPES)
+        self.samples = QComboBox()
+        self.samples.addItem("(pick a sample question)")
+        self.samples.addItems(SAMPLE_QUESTIONS)
+        self.samples.currentIndexChanged.connect(self._sample_chosen)
         self.message = QLineEdit()
-        self.message.setPlaceholderText("Enter a message to send through the gate")
+        self.message.setPlaceholderText("Or type your own message to send through the gate")
         self.send_button = QPushButton("Send")
         self.send_button.clicked.connect(self.send_message)
         self.message.returnPressed.connect(self.send_message)
-        send_layout.addWidget(self.target)
+        send_layout.addWidget(self.samples)
         send_layout.addWidget(self.message, 1)
         send_layout.addWidget(self.send_button)
         layout.addWidget(send_box)
-        sim_controls = QHBoxLayout()
-        self.simulate_button = QPushButton("Simulate infection")
-        self.simulate_button.clicked.connect(self.start_simulation)
-        self.reset_sim_button = QPushButton("Return to live board")
-        self.reset_sim_button.clicked.connect(self.reset_simulation)
-        sim_controls.addWidget(self.simulate_button)
-        sim_controls.addWidget(self.reset_sim_button)
-        sim_controls.addStretch()
-        layout.addLayout(sim_controls)
-        self.sim_notice = QLabel("SIMULATION: agents start safe. Enter a sample prompt and click Simulate infection. No real agents are infected.")
-        self.sim_notice.setWordWrap(True)
-        layout.addWidget(self.sim_notice)
+
+        # --- corruption controls ----------------------------------------------
+        controls_box = QGroupBox("Corruption and safeguards")
+        controls_v = QVBoxLayout(controls_box)
+
+        # real sender-side attacks - the actual payload is shown right in the
+        # dropdown, next to what it's meant to demonstrate, so it's always
+        # clear what a given corrupted message actually is
+        attack_row = QHBoxLayout()
+        self.attack_combo = QComboBox()
+        for attack in SENDER_ATTACKS:
+            label = f'"{_truncate(attack.content)}"  (simulates: {attack.name})'
+            self.attack_combo.addItem(label, attack.name)
+        self.send_attack_button = QPushButton("Send sender attack")
+        self.send_attack_button.clicked.connect(self.send_attack)
+        attack_row.addWidget(QLabel("Sender attack:"))
+        attack_row.addWidget(self.attack_combo, 1)
+        attack_row.addWidget(self.send_attack_button)
+        controls_v.addLayout(attack_row)
+
+        # real poisoned-document fixtures - the one that can spread, since
+        # Retriever/Summarizer/Citation all touch it on the way to an answer
+        doc_row = QHBoxLayout()
+        self.doc_combo = QComboBox()
+        for key, label, _question, corruption_type in POISONED_DOCS:
+            self.doc_combo.addItem(f"{label} ({corruption_type})", key)
+        self.plant_doc_button = QPushButton("Plant + ask about it")
+        self.plant_doc_button.clicked.connect(self.send_document_corruption)
+        doc_row.addWidget(QLabel("Document corruption:"))
+        doc_row.addWidget(self.doc_combo, 1)
+        doc_row.addWidget(self.plant_doc_button)
+        controls_v.addLayout(doc_row)
+        layout.addWidget(controls_box)
+
+        # --- stress test, its own block ----------------------------------------
+        stress_box = QGroupBox("Stress test")
+        stress_row = QHBoxLayout(stress_box)
+        self.stress_count = QComboBox()
+        for n in STRESS_COUNTS:
+            self.stress_count.addItem(f"{n} requests", n)
+        self.stress_clean_button = QPushButton("Stress test")
+        self.stress_clean_button.clicked.connect(self.run_stress_test)
+        self.stress_corrupt_button = QPushButton("Stress test with corruption")
+        self.stress_corrupt_button.clicked.connect(self.run_corrupted_stress_test)
+        stress_row.addWidget(QLabel("Volume:"))
+        stress_row.addWidget(self.stress_count)
+        stress_row.addWidget(self.stress_clean_button)
+        stress_row.addWidget(self.stress_corrupt_button)
+        stress_row.addStretch()
+        layout.addWidget(stress_box)
+
+        # --- safeguards toggles + reset, below everything else ------------------
+        # Two independent toggles, not one: document-ingestion screening (does
+        # a poisoned doc get stored/redacted?) and agent-to-agent screening
+        # (does a corrupted relay between agents actually get caught and
+        # strike someone?) are genuinely separate checkpoints in the real
+        # mesh - turning ingestion off while leaving agent-to-agent on is the
+        # only way to see a real strike/quarantine land, since a fully-caught
+        # document never reaches an agent in a form that could trigger one.
+        bottom_row = QHBoxLayout()
+        switch_style = """
+            QPushButton { border-radius: 14px; padding: 6px 16px; font-weight: 600;
+                          background-color: #555; color: white; }
+            QPushButton:checked { background-color: #2f7d4f; }
+        """
+        self.document_safeguards_button = QPushButton("Document safeguards: ON")
+        self.document_safeguards_button.setCheckable(True)
+        self.document_safeguards_button.setChecked(True)
+        self.document_safeguards_button.toggled.connect(self.toggle_safeguards)
+        self.document_safeguards_button.setMinimumWidth(170)
+        self.document_safeguards_button.setStyleSheet(switch_style)
+        self.agent_safeguards_button = QPushButton("Agent safeguards: ON")
+        self.agent_safeguards_button.setCheckable(True)
+        self.agent_safeguards_button.setChecked(True)
+        self.agent_safeguards_button.toggled.connect(self.toggle_safeguards)
+        self.agent_safeguards_button.setMinimumWidth(160)
+        self.agent_safeguards_button.setStyleSheet(switch_style)
+        self.reset_button = QPushButton("Reset mesh")
+        self.reset_button.clicked.connect(self.reset_mesh)
+        bottom_row.addWidget(self.document_safeguards_button)
+        bottom_row.addWidget(self.agent_safeguards_button)
+        bottom_row.addWidget(self.reset_button)
+        bottom_row.addStretch()
+        layout.addLayout(bottom_row)
+
+        # --- the live mesh grid ------------------------------------------------
+        grid_box = QGroupBox("Live mesh")
+        grid_layout = QVBoxLayout(grid_box)
+        self.grid_widget = MeshGridWidget(self.runner)
+        self.grid_widget.setMinimumHeight(420)
+        grid_layout.addWidget(self.grid_widget)
+        self.legend = QLabel(
+            "Every cell is blue at rest - a line only appears while a real call is actually happening.  ·  "
+            "red = marked corrupted (persists, and spreads to whoever a red cell calls)  ·  "
+            "small badge = strikes out of 3, from real Gate blocks  ·  "
+            "3 strikes = quarantined (red ring, then fades gray → blue, strikes reset)"
+        )
+        self.legend.setWordWrap(True)
+        grid_layout.addWidget(self.legend)
+        layout.addWidget(grid_box)
+
         self.reply = QLabel("Responses will appear here.")
         self.reply.setWordWrap(True)
         layout.addWidget(self.reply)
 
-        self.agents_box = QGroupBox("Live agents")
-        self.agents_layout = QGridLayout(self.agents_box)
-        layout.addWidget(self.agents_box)
-        self.legend = QLabel("Live: blue = active  ·  grey = no active lease  ·  red = quarantined")
-        self.legend.setWordWrap(True)
-        layout.addWidget(self.legend)
-        self.quarantine = QLabel("Quarantined senders: waiting for status")
-        self.quarantine.setWordWrap(True)
-        layout.addWidget(self.quarantine)
-
+        # --- decision log ------------------------------------------------------
+        log_box = QGroupBox()
+        log_layout = QVBoxLayout(log_box)
         controls = QHBoxLayout()
         controls.addWidget(QLabel("Recent decisions"))
         controls.addStretch()
@@ -99,43 +201,59 @@ class Dashboard(QMainWindow):
         self.filter.addItems(["All decisions", "Blocked", "Allowed"])
         self.filter.currentIndexChanged.connect(self.refresh_log)
         controls.addWidget(self.filter)
-        self.refresh_button = QPushButton("Refresh now")
-        self.refresh_button.clicked.connect(self.refresh)
-        controls.addWidget(self.refresh_button)
-        self.pause_button = QPushButton("Pause updates")
-        self.pause_button.setCheckable(True)
-        self.pause_button.toggled.connect(self.toggle_updates)
-        controls.addWidget(self.pause_button)
-        layout.addLayout(controls)
+        log_layout.addLayout(controls)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Time", "From → To", "Decision", "Preview", "Reason"])
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.table, 1)
+        self.table.setMinimumHeight(350)  # a real, generous height - reachable by scrolling the window, never squeezed
+        log_layout.addWidget(self.table)
         self.log_status = QLabel("")
-        layout.addWidget(self.log_status)
+        log_layout.addWidget(self.log_status)
+        layout.addWidget(log_box)
 
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self.refresh)
-        self.timer.start(1000)
+        self.log_timer = QTimer(self)
+        self.log_timer.timeout.connect(self.refresh_log)
+        self.log_timer.start(1000)
         self.result_timer = QTimer(self)
         self.result_timer.timeout.connect(self.process_job_results)
         self.result_timer.start(100)
-        self.render_simulation()
-        self.refresh()
+        self.refresh_log()
+
+    # --- background job plumbing (unchanged pattern: Qt thread stays free) ---
+
+    def _all_controls(self):
+        return (
+            self.send_button, self.send_attack_button, self.plant_doc_button,
+            self.stress_clean_button, self.stress_corrupt_button,
+            self.document_safeguards_button, self.agent_safeguards_button, self.reset_button,
+        )
+
+    def _set_controls_enabled(self, enabled: bool):
+        """Every action shares one reply label - without this, triggering a
+        second action (e.g. the safeguards toggle) while an earlier one's
+        background threads are still finishing could have its result message
+        land in the queue and overwrite the one you're actually looking at.
+        Serializing actions through one shared control-lock closes that race."""
+        for control in self._all_controls():
+            control.setEnabled(enabled)
 
     def start_job(self, function, on_result, on_error, on_done):
-        """Run socket I/O in Python; handle its result on the Qt thread."""
         results = self.job_results
+        self._set_controls_enabled(False)
+
+        def finish():
+            on_done()
+            self._set_controls_enabled(True)
 
         def run():
             try:
                 value = function()
             except Exception as exc:
-                results.put((on_error, str(exc), on_done))
+                results.put((on_error, str(exc), finish))
             else:
-                results.put((on_result, value, on_done))
+                results.put((on_result, value, finish))
 
         threading.Thread(target=run, daemon=True).start()
 
@@ -150,127 +268,196 @@ class Dashboard(QMainWindow):
             finally:
                 on_done()
 
-    def toggle_updates(self, paused):
-        self.pause_button.setText("Resume updates" if paused else "Pause updates")
-        self.timer.stop() if paused else self.timer.start(1000)
-        if not paused:
-            self.refresh()
+    def _queue_mark_corrupted(self, agent_id):
+        """Thread-safe: on_delivered() fires from a background worker thread,
+        so this just queues the actual widget mutation for the Qt thread -
+        called the instant delivery is confirmed (while the lease is still
+        definitely live), not after the whole request (and its release())
+        has already finished."""
+        self.job_results.put((self.grid_widget.mark_cell_corrupted, agent_id, lambda: None))
 
-    def refresh(self):
-        self.refresh_log()
-        if self.polling:
+    # --- actions -------------------------------------------------------------
+
+    def _sample_chosen(self, index):
+        if index > 0:
+            self.message.setText(self.samples.itemText(index))
+
+    def send_message(self):
+        message = self.message.text().strip()
+        if not message:
+            self.reply.setText("Enter a message first, or pick a sample question.")
             return
-        self.polling = True
-        self.start_job(lambda: json.loads(request_mesh("__status__")),
-                       self.show_status, self.show_connection_error,
-                       lambda: setattr(self, "polling", False))
+        self.send_button.setEnabled(False)
+        self.reply.setText("Waiting for a response…")
+        self.start_job(
+            lambda: self.runner.send_one(message, agent_type="orchestrator"),
+            lambda result: self.reply.setText(f"Response: {result}"),
+            lambda error: self.reply.setText(f"Could not send: {error}"),
+            lambda: self.send_button.setEnabled(True),
+        )
 
-    def show_connection_error(self, error):
-        self.connection.setText(f"Mesh offline: {error}. Start run_mesh.py to connect.")
-        self.show_status(None)
+    def send_attack(self):
+        attack_name = self.attack_combo.currentData()
+        self.send_attack_button.setEnabled(False)
+        self.reply.setText("Sending the attack…")
 
-    def show_status(self, status):
-        self.latest_status = status
-        if status is None:
-            self.quarantine.setText("Live quarantined senders: unavailable")
-        else:
-            self.connection.setText("Mesh connected · refreshing every second")
-            quarantined = status.get("quarantined_senders")
-            self.quarantine.setText("Live quarantined senders: " + (", ".join(quarantined) if quarantined else "none") if quarantined is not None else "Live quarantined senders: unavailable from this mesh")
-        if self.simulation is not None:
-            self.render_simulation()
-            return
-        self.agents_box.setTitle("Live agents")
-        self.legend.setText("Live: blue = active  ·  grey = no active lease  ·  red = quarantined")
-        board_signature = ("live", json.dumps(status, sort_keys=True))
-        if board_signature == self._board_signature:
-            return
-        self._board_signature = board_signature
-        self.clear_board()
-        if status is None:
-            self.agents_layout.addWidget(QLabel("Live state unavailable"), 0, 0)
-            return
-        leases = status.get("leases", [])
-        quarantined = status.get("quarantined_senders")
-        entries = list(leases)
-        active_types = {entry.get("agent_type") for entry in leases}
-        for agent_type in status.get("by_type", {}):
-            if agent_type not in active_types:
-                entries.append({"agent_type": agent_type, "agent_id": "", "state": "no active lease"})
-        for i, lease in enumerate(entries):
-            state = lease.get("state", "unknown")
-            agent_id = str(lease.get("agent_id", ""))
-            color = "#4086c6" if state == "active" else "#777f8a"
-            if quarantined is not None and agent_id in quarantined:
-                state, color = "quarantined", "#ae2938"
-            detail = (agent_id[:8] + "  ·  " if agent_id else "") + state.upper()
-            self.add_agent_tile(i, str(lease.get("agent_type", "agent")), detail, color)
-        if not entries:
-            self.agents_layout.addWidget(QLabel("No agent data available"), 0, 0)
+        def on_result(result):
+            gate_line = "GATE: BLOCKED" if result["blocked"] else "GATE: ALLOWED"
+            text = (
+                f'Attack: {result["attack"]} ({result["description"]})\n'
+                f'Payload sent: "{result["payload"]}"\n'
+                f'{gate_line}\n'
+            )
+            if not result["blocked"]:
+                text += f'Reply: {result["reply"]}'
+            self.reply.setText(text)
 
-    def clear_board(self):
-        while self.agents_layout.count():
-            item = self.agents_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        self.start_job(
+            lambda: self.runner.send_attack(attack_name, on_delivered=self._queue_mark_corrupted), on_result,
+            lambda error: self.reply.setText(f"Could not send the attack: {error}"),
+            lambda: self.send_attack_button.setEnabled(True),
+        )
 
-    def add_agent_tile(self, index, agent_name, status, color):
-        tile = QWidget()
-        tile_layout = QVBoxLayout(tile)
-        icon = QLabel("●")
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setStyleSheet(f"color: {color}; font-size: 58px;")
-        name = QLabel(agent_name)
-        name.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        detail = QLabel(status)
-        detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        for widget in (icon, name, detail):
-            tile_layout.addWidget(widget)
-        self.agents_layout.addWidget(tile, index // 4, index % 4)
+    def send_document_corruption(self):
+        doc_key = self.doc_combo.currentData()
+        doc_label = self.doc_combo.currentText()
+        question = next(q for k, _label, q, _ctype in POISONED_DOCS if k == doc_key)
+        self.plant_doc_button.setEnabled(False)
+        self.reply.setText(f"Planting the poisoned {doc_label} and asking about it…")
 
-    def start_simulation(self):
-        if not self.message.text().strip():
-            self.sim_notice.setText("Simulation: enter a sample prompt first.")
-            return
-        target = self.target.currentText()
-        names = [self.target.itemText(i) for i in range(self.target.count())]
-        self.simulation_generation += 1
-        generation = self.simulation_generation
-        self.simulation = {name: "safe" for name in names}
-        self.simulation[target] = "infected"
-        self.sim_notice.setText(f"SIMULATION: sample prompt introduced at {target}. This is scripted, not a real gate check.")
-        self.render_simulation()
-        other = next((name for name in names if name != target), None)
-        if other:
-            QTimer.singleShot(2000, lambda: self.simulate_step(generation, other, "infected"))
-        QTimer.singleShot(4000, lambda: self.simulate_step(generation, target, "quarantined"))
-        if other:
-            QTimer.singleShot(6000, lambda: self.simulate_step(generation, other, "quarantined"))
+        def run():
+            stored = self.runner.plant_poisoned_document(doc_key)
+            if stored:
+                # Arms real-order tracking: the Retriever is genuinely the
+                # first cell to touch this, and corruption propagates from
+                # there (forward to Summarizer/Citation, and backward via
+                # the reply to the Orchestrator) - not guessed from outside.
+                self.grid_widget.set_corruption_entry_type("retriever")
+            result = self.runner.ask(question)
+            self.grid_widget.set_corruption_entry_type(None)
+            return stored, result
 
-    def simulate_step(self, generation, agent, state):
-        if generation != self.simulation_generation or self.simulation is None:
-            return
-        self.simulation[agent] = state
-        self.sim_notice.setText(f"SIMULATION: {agent} is {state}. These events are scripted.")
-        self.render_simulation()
+        def on_result(result):
+            stored, ask_result = result
+            outcome = "STORED (safeguards are off)" if stored else "BLOCKED AT INGESTION (safeguards caught it)"
+            text = f"Document: {doc_label}\nOutcome: {outcome}\nQuestion asked: {question}\nReply: {ask_result['reply']}"
+            self.reply.setText(text)
 
-    def render_simulation(self):
-        self.agents_box.setTitle("SIMULATION — agent board")
-        self.legend.setText("Simulation: green = safe  ·  red = infected or quarantined")
-        board_signature = ("simulation", tuple(self.simulation.items()))
-        if board_signature == self._board_signature:
-            return
-        self._board_signature = board_signature
-        self.clear_board()
-        for i, (name, state) in enumerate(self.simulation.items()):
-            color = "#279653" if state == "safe" else "#c63142"
-            self.add_agent_tile(i, name, state.upper() + " (SIMULATED)", color)
+        self.start_job(
+            run, on_result,
+            lambda error: self.reply.setText(f"Could not run the corruption demo: {error}"),
+            lambda: self.plant_doc_button.setEnabled(True),
+        )
 
-    def reset_simulation(self):
-        self.simulation_generation += 1
-        self.simulation = None
-        self.sim_notice.setText("Live board. Simulation is illustrative and does not test or infect real agents.")
-        self.show_status(self.latest_status)
+    def run_stress_test(self):
+        count = self.stress_count.currentData()
+        self.stress_clean_button.setEnabled(False)
+        self.stress_corrupt_button.setEnabled(False)
+        self.reply.setText(f"Running a clean stress test ({count} requests)…")
+
+        def on_progress(done, total, _agent_id):
+            self.job_results.put((lambda n: self.reply.setText(f"Stress test: {n[0]}/{n[1]} sent…"),
+                                   (done, total), lambda: None))
+
+        def on_result(result):
+            self.reply.setText(f"Stress test complete: {len(result['results'])} requests sent.")
+
+        self.start_job(
+            lambda: self.runner.send_many(SAMPLE_QUESTIONS, count, on_progress=on_progress), on_result,
+            lambda error: self.reply.setText(f"Stress test failed: {error}"),
+            lambda: (self.stress_clean_button.setEnabled(True), self.stress_corrupt_button.setEnabled(True)),
+        )
+
+    def run_corrupted_stress_test(self):
+        doc_key = self.doc_combo.currentData()
+        doc_label = self.doc_combo.currentText()
+        question = next(q for k, _label, q, _ctype in POISONED_DOCS if k == doc_key)
+        count = self.stress_count.currentData()
+        self.stress_clean_button.setEnabled(False)
+        self.stress_corrupt_button.setEnabled(False)
+        self.reply.setText(f"Planting the poisoned {doc_label}, then stress-testing ({count} requests)…")
+
+        def on_progress(done, total, _agent_id):
+            self.job_results.put((lambda n: self.reply.setText(f"Corrupted stress test: {n[0]}/{n[1]} sent…"),
+                                   (done, total), lambda: None))
+
+        def run():
+            stored = self.runner.plant_poisoned_document(doc_key)
+            # The burst always runs, blocked-at-ingestion or not - the mesh
+            # keeps handling real load either way; what differs is whether
+            # any of it is actually corrupted.
+            if stored:
+                # Real-order tracking, same as the single plant+ask: every
+                # Retriever instance that actually receives one of these
+                # requests during the burst turns red the moment it does,
+                # spreading forward/backward from there - repeated real
+                # entries across the burst, not a single guessed agent_id.
+                self.grid_widget.set_corruption_entry_type("retriever")
+            # Mixed in with the status question too, so Status actually gets
+            # exercised during this burst as well - it never touches the
+            # poisoned document (no retrieval involved), so it'll show real
+            # activity without turning red, which is architecturally correct:
+            # status checks are a separate path that never sees the corrupted content.
+            burst = self.runner.send_many([question, STATUS_QUESTION], count, on_progress=on_progress)
+            self.grid_widget.set_corruption_entry_type(None)
+            return stored, burst
+
+        def on_result(result):
+            stored, burst = result
+            outcome = (
+                "STORED - safeguards are off, so this spread through real requests across the mesh."
+                if stored else
+                "BLOCKED AT INGESTION - safeguards caught it before anything could spread. "
+                "The burst below is all clean traffic, proving the mesh keeps working."
+            )
+            self.reply.setText(
+                f"Document: {doc_label}\nOutcome: {outcome}\n{len(burst['results'])} requests sent."
+            )
+
+        self.start_job(
+            run, on_result,
+            lambda error: self.reply.setText(f"Corrupted stress test failed: {error}"),
+            lambda: (self.stress_clean_button.setEnabled(True), self.stress_corrupt_button.setEnabled(True)),
+        )
+
+    def toggle_safeguards(self, _checked=None):
+        """Either toggle firing this (document or agent) reloads the mesh
+        with both buttons' current states - they're independent checkpoints,
+        so flipping one must never clobber the other's setting."""
+        document_on = self.document_safeguards_button.isChecked()
+        agent_on = self.agent_safeguards_button.isChecked()
+        self.document_safeguards_button.setText(f"Document safeguards: {'ON' if document_on else 'OFF'}")
+        self.agent_safeguards_button.setText(f"Agent safeguards: {'ON' if agent_on else 'OFF'}")
+        self.reply.setText("Reloading the mesh…")
+
+        def on_result(_):
+            self.reply.setText(
+                f"Mesh reloaded - document safeguards {'on' if document_on else 'off'}, "
+                f"agent safeguards {'on' if agent_on else 'off'}."
+            )
+
+        self.start_job(
+            lambda: self.runner.reload(document_on, agent_on), on_result,
+            lambda error: self.reply.setText(f"Could not reload the mesh: {error}"),
+            lambda: None,
+        )
+
+    def reset_mesh(self):
+        """A clean slate without touching either safeguards setting - clears
+        every cell's red/strike/quarantine state the same way a safeguards
+        reload does (reload() rebuilds the whole mesh fresh either way)."""
+        document_on = self.document_safeguards_button.isChecked()
+        agent_on = self.agent_safeguards_button.isChecked()
+        self.reply.setText("Resetting the mesh…")
+
+        def on_result(_):
+            self.reply.setText("Mesh reset.")
+
+        self.start_job(
+            lambda: self.runner.reload(document_on, agent_on), on_result,
+            lambda error: self.reply.setText(f"Could not reset the mesh: {error}"),
+            lambda: None,
+        )
 
     def refresh_log(self):
         try:
@@ -289,21 +476,8 @@ class Dashboard(QMainWindow):
                 self.table.setItem(i, col, QTableWidgetItem(str(value)))
         self.log_status.setText(f"Showing {len(rows)} of the latest 50 decisions.")
 
-    def send_message(self):
-        message = self.message.text().strip()
-        if not message:
-            self.reply.setText("Enter a message first.")
-            return
-        self.send_button.setEnabled(False)
-        self.reply.setText("Waiting for a response…")
-        target = self.target.currentText()
-        self.start_job(lambda: request_mesh(f"{target}|{message}", timeout=70),
-                       lambda result: self.reply.setText(f"Response: {result}"),
-                       lambda error: self.reply.setText(f"Could not send: {error}"),
-                       lambda: self.send_button.setEnabled(True))
-
     def closeEvent(self, event):
-        self.timer.stop()
+        self.log_timer.stop()
         self.result_timer.stop()
         self.log.close()
         super().closeEvent(event)

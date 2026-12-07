@@ -1,5 +1,7 @@
 # SafeMesh
 
+**Repository:** https://github.com/amoskowitz02/safemesh
+
 A self-defending mesh network of AI agents. Every message between agents
 passes through a `Gate` that checks it before delivery, and compromised
 agents get quarantined automatically.
@@ -142,35 +144,62 @@ uv run --with PySide6 -m unittest discover tests        # every test, including 
 
 Without `--with typesafe-sdk` or without a key, `--jev` stops with a message saying which one is missing. More detail: `guardrails/README.md` (how the Gate works and how other lanes call it), `redteam/README.md` (attacks and results), `guardrails/MESH_INTEGRATION.md` (review notes on the mesh).
 
-### GUI + Data/Logging (Pratham)
+### GUI + Data/Logging (Pratham) — live demo
 
-The dashboard for SafeMesh displays recent gate decisions and live mesh status. It also includes a separate, scripted visualization of an infection spreading between agents.
-
-From the repository root, start the mesh in one terminal:
-```bash
-uv run run_mesh.py
-```
-
-In a second terminal, start the dashboard:
+One command, one terminal, from the repo root:
 
 ```bash
-uv run --with PySide6 -m gui.app
+uv run -m gui.app
 ```
 
-In the dashboard:
+That's it — no separate `run_mesh.py` terminal needed. The GUI owns a real,
+in-process mesh (it builds a real `Gate`, `DocumentStore`, `Coordinator`, and
+`MeshBus` itself, the same pieces `run_mesh.py` wires up), so everything it
+shows is real mesh behavior, not a script. Needs `ANTHROPIC_API_KEY` in a
+local `.env` file (agents' LLM calls); nothing else is required —
+`RuleClassifier` is the default, keyword-based Gate, no `TYPESAFE_API_KEY`
+needed.
 
-- Select an agent, enter a message and click **SEND** to send it through the real security gate.
-- Use **RECENT DECISION** to view filter and refresh the allowed and blocked decision saved by 'DecisionLog'.
-- Click **Return to Live board** to view the current mesh and quarantine status.
-- Click **Simulate infection** to see a scripted example of infection and
-  quarantine. This visualization does not detect or infect real agents.
+**What you'll see:** a live mesh grid — one column per agent type
+(Orchestrator, Retriever, Summarizer, Citation, Status), one cell per
+instance slot. Every cell is blue at rest; a line only appears between two
+cells while a real call between them is actually in flight, with a small dot
+traveling along it per message. Below the grid, controls in three groups:
 
-Gate decisions are stored locally in `safemesh.db` and remain available after a
-restart. Message previews are shortened, and known secret patterns are masked.
-Avoid using real credentials in demo messages.
+- **Send a message** — pick a sample question or type your own; always goes
+  to the Orchestrator, the real user-facing entry point.
+- **Corruption and safeguards** — a dropdown of real red-team sender attacks
+  (`redteam/attacks.py`, shown with their actual payload text) and real
+  poisoned-document fixtures (`redteam/poisoned_docs/`, each labeled with
+  what kind of corruption it demonstrates — prompt injection, leaked
+  credentials, data exfiltration). "Plant + ask about it" ingests the
+  poisoned document into the real knowledge base, then asks a question
+  chosen to actually retrieve it, so you can watch corruption spread
+  Retriever → Summarizer → Citation (and back to the Orchestrator) for real.
+- **Stress test** — fires a real burst of concurrent, staggered requests (8,
+  16, or 24), clean or with document corruption, to see the Coordinator's
+  caps/queueing handle real concurrent load.
 
-The mesh's AI-powered agent responses require `ANTHROPIC_API_KEY` in a local
-`.env` file. Do not commit the `.env` file or share the key.
+Two independent toggles sit below all three: **Document safeguards** (does
+`DocumentStore` screen/redact at ingestion?) and **Agent safeguards** (does
+every agent-to-agent hop — not just the first external one — get Gate-
+checked?). Turning document safeguards off while leaving agent safeguards on
+is the way to see a poisoned document actually reach an agent and get
+caught/stricken there instead of at ingestion. **Reset mesh** rebuilds the
+mesh fresh (clears corruption/strikes/quarantine) without changing either
+toggle.
+
+Real strikes/quarantine are enforced by the actual Gate (not just drawn on
+screen): 3 real blocked messages against an agent **type** (not a single
+ephemeral instance — those churn constantly) genuinely quarantines it, and
+its very next attempted message is refused before it goes out. The grid's
+own strike badges and red/quarantine animation are a visual read of that
+same real state, per grid cell.
+
+A live decision log below the grid reads real `DecisionLog` entries (same
+storage every lane's Gate writes to) with an allowed/blocked filter. Message
+previews are shortened, and known secret patterns are masked — avoid using
+real credentials in demo messages regardless.
 
 ## A note on AI use
 
